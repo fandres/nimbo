@@ -1,5 +1,18 @@
 # Nimbo · mejoras para futuras versiones
 
+## Perfiles para varios emprendimientos
+
+Solicitud del usuario: 22 de noviembre de 2026. **Desarrollo futuro, sin versión asignada.**
+
+- Permitir que una misma persona administre dos o más emprendimientos desde Nimbo.
+- Agregar un perfil para otro emprendimiento y cambiar entre los perfiles existentes.
+- Mostrar claramente el perfil activo, con su nombre y logo, para identificar dónde se registra cada operación.
+- Mantener separados los datos, documentos, cuentas, inventario y configuración de cada emprendimiento.
+- Al diseñarlo, contemplar respaldos y restauración por perfil, conservar el negocio existente y resolver cambios sin guardar antes de cambiar de perfil.
+- Estos perfiles representan emprendimientos; la administración de usuarios, contraseñas y permisos queda fuera de esta solicitud.
+
+Por ahora solo se registra el pendiente; no se implementa el cambio de perfiles.
+
 ## Arquitectura de módulos opcionales
 
 Acuerdo del usuario: 18 de noviembre de 2026. **Desarrollo futuro, sin versión

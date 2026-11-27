@@ -3,6 +3,15 @@ from PySide6.QtCore import QSettings
 
 
 class DisplayPreferences:
+    def business_name(self):
+        return self.settings.value('business/name','Mi negocio',type=str)
+
+    def set_business_name(self, name):
+        name=' '.join(name.split())
+        if not name or len(name)>120:raise ValueError('Escribe un nombre de hasta 120 caracteres.')
+        self.settings.setValue('business/name',name);self.settings.sync()
+        if self.settings.status()!=QSettings.NoError:raise OSError('No se pudo guardar el nombre.')
+
     def __init__(self, settings=None):
         self.settings=settings if settings is not None else QSettings('Nimbo','Nimbo')
 

@@ -212,6 +212,13 @@ class SalesPage(QWidget):
                 badge.setStyleSheet('font-size: 12px; border-radius: 10px; padding: 4px 6px; color: '+('#758198' if s['cancelled_at'] else '#137844' if s['received'] else '#975d00')+'; background: '+('#edf0f6' if s['cancelled_at'] else '#ddf5e8' if s['received'] else '#fff0cd')+';')
                 holder=QWidget();layout=QHBoxLayout(holder);layout.setContentsMargins(4,0,4,0);layout.addWidget(badge,0,Qt.AlignVCenter)
                 holder.setAttribute(Qt.WA_TransparentForMouseEvents);self.table.setCellWidget(i,6,holder)
+                # Include the action cell so the warning spans the whole row.
+                self.table.setItem(i,7,QTableWidgetItem(''))
+                if not s['received'] and not s['cancelled_at']:
+                    for column in range(self.table.columnCount()):
+                        self.table.item(i,column).setBackground(QColor('#fff3df'))
+                    for widget in (actions,holder):
+                        widget.setAutoFillBackground(False)
                 self.table.item(i,3).setTextAlignment(Qt.AlignRight|Qt.AlignVCenter)
             self.count.setText(f'Mostrando {len(self.rows)} ventas · Totales según los filtros activos');self.error.clear();self.error.hide()
         except (StorageError,ValidationError) as e:

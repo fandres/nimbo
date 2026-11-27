@@ -1,0 +1,35 @@
+Nimbo 0.6.0-rc.1 — primera candidata a versión estable
+
+Debian 13 x86-64: da permiso de ejecución al AppImage y ábrelo.
+Sin FUSE: ./Nimbo-0.6.0-rc.1-linux-x86_64.AppImage --appimage-extract-and-run
+Windows 11 x86-64: extrae TODO el ZIP y abre Nimbo.exe conservando _internal.
+macOS: elige arm64 para Apple Silicon o x86_64 para Intel. Abre el DMG y copia
+Nimbo.app en Aplicaciones. No requiere Python. El paquete usa firma ad-hoc,
+sin certificado Developer ID ni notarización de Apple; Gatekeeper puede bloquearlo.
+La validación en equipos reales continúa pendiente. No desactives la seguridad global.
+
+Antes de actualizar: crea un respaldo completo desde Configuración y cierra Nimbo.
+Se conserva la ubicación de datos del usuario (Fandres/MiNegocio). El esquema 29
+se migra a 30 con copia previa. No abras versiones anteriores sobre la base migrada.
+No se incluyen datos comerciales ni los registros de la papelería de demostración.
+
+Novedades: Contactos (clientes/proveedores, historial y autocompletado),
+importación/exportación CSV de catálogo, nombre y logo del emprendimiento,
+filtros de Configuración agrupados, mejoras del ingreso rápido y botones visibles,
+ventas pendientes resaltadas. Los cambios en contactos no reescriben documentos.
+
+CSV: usar plantilla UTF-8 y códigos como texto para conservar ceros iniciales.
+Vista previa, validación y confirmación obligatorias; no importa existencias.
+
+Pendiente de investigación: reporte de una anulación de venta en la AppImage que
+aparentemente no devolvió stock; falta identificar venta y movimientos del equipo.
+Las pruebas automáticas de anulación restituyen las unidades descontadas.
+No se declara solucionado ese caso particular.
+
+Conserva Documentos junto a la base. Los respaldos integrados incluyen adjuntos.
+El XML se almacena, no se interpreta automáticamente. No emite factura electrónica.
+Los informes son de gestión y no sustituyen liquidación fiscal.
+
+Código MIT © 2026 fandres. Qt/PySide6/Shiboken LGPLv3. Consulta las licencias,
+THIRD-PARTY-NOTICES.txt, REEMPLAZAR-BIBLIOTECAS.txt y las fuentes de esta versión.
+Reporta sistema, versión, pasos y resultado observado sin datos personales.

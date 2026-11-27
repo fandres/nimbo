@@ -57,7 +57,7 @@ def test_repository_roundtrip_history_and_disable(tmp_path):
     assert updated['lines'][0]['subtotal_cents']==119000
     assert updated['lines'][0]['vat_cents']==0
     assert updated['revisions'][0]['snapshot']['totals']['vat_cents']==19000
-    assert cat.connection.execute('PRAGMA user_version').fetchone()[0]==29
+    assert cat.connection.execute('PRAGMA user_version').fetchone()[0]==30
     cat.close()
 
 

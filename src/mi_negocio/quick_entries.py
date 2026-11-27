@@ -60,7 +60,9 @@ class QuickEntriesRepository:
     def get(self,key):
         row=self.connection.execute('SELECT * FROM quick_entries WHERE id=?',(key,)).fetchone()
         if row is None:raise StorageError('La fila ya no existe. Actualiza el listado.')
-        result=dict(row);result['payload']=json.loads(row['payload']);return result
+        result=dict(row);result['payload']=json.loads(row['payload'])
+        result['error_fields']=self.expense_issues(result['payload']) if result['kind']=='expenses' and result['operation_id'] is None else {}
+        return result
 
     def pending(self,kind):
         return [self.get(r[0]) for r in self.connection.execute('SELECT id FROM quick_entries WHERE kind=? AND operation_id IS NULL ORDER BY updated_at,id',(kind,))]
@@ -99,7 +101,50 @@ class QuickEntriesRepository:
                 self.connection.execute('UPDATE quick_entries SET error=? WHERE id=?',(message,key))
             return self.get(key)
 
+    def expense_issues(self,p):
+        """Field-level guidance; incomplete rows remain durable drafts."""
+        issues={}
+        when=paid_on=None
+        for key,title in [('date','Fecha del gasto'),('paid_on','Fecha de pago')]:
+            if key=='paid_on' and p.get('paid','').casefold() not in ('sí','si','yes','1'):
+                continue
+            value=p.get(key,'')
+            if not value:
+                issues[key]=title+': falta agregarla.'
+                continue
+            try:parsed=day(value)
+            except ValueError:
+                issues[key]=title+': formato no válido; usa dd/mm/aaaa.'
+                continue
+            if key=='date':when=parsed
+            else:paid_on=parsed
+            if parsed>date.today():
+                issues[key]=title+': '+parsed.strftime('%d/%m/%Y')+' es futura. Revisa la fecha; la fila queda guardada como pendiente.'
+        if when and paid_on and paid_on<when:
+            issues['paid_on']='Fecha de pago: no puede ser anterior a la fecha del gasto.'
+        if not p.get('concept'):issues['concept']='Concepto: falta agregarlo.'
+        try:
+            if money(p.get('amount',''))<=0:raise ValueError()
+        except (ValidationError,ValueError,ArithmeticError):
+            issues['amount']='Importe: agrega un valor válido mayor que cero.'
+        try:match(p.get('category',''),ExpensesRepository(self.connection).categories(),'la categoría')
+        except ValueError:issues['category']='Categoría: selecciona una de las opciones disponibles.'
+        try:paid=yes(p.get('paid',''))
+        except ValueError:
+            issues['paid']='Pagado: selecciona Sí o No.'
+            paid=None
+        if paid:
+            try:match(p.get('account',''),[vars(a) for a in SettingsRepository(self.connection).list_accounts(include_cards=True)],'la cuenta')
+            except ValueError:issues['account']='Cuenta de pago: selecciona dónde se pagó el gasto.'
+        elif paid is False:
+            if p.get('paid_on'):issues['paid']='Hay fecha de pago, pero Pagado está en No. Marca Sí si ya pagaste o borra la fecha.'
+            if p.get('account'):issues['account']='Un gasto sin pagar no tiene cuenta de pago: borra la cuenta o marca Pagado en Sí.'
+        return issues
+
     def _post(self,kind,p,request):
+        if kind=='expenses':
+            issues=self.expense_issues(p)
+            if issues:raise ValidationError(issues)
         required=['date','amount','paid']+(['customer','product','quantity','method','account','vat','withholding'] if kind=='sales' else ['concept','category'])
         labels={'date':'fecha','amount':'importe','paid':'cobrado / pagado','customer':'cliente','product':'producto','quantity':'cantidad','method':'forma de pago','account':'cuenta','vat':'IVA','withholding':'retención','concept':'concepto','category':'categoría'}
         missing=[labels[k] for k in required if not p.get(k)]

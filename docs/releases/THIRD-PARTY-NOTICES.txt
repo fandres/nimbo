@@ -1,6 +1,6 @@
-Nimbo 0.5.0-beta.1 — avisos de terceros
+Nimbo 0.6.0-rc.1 — avisos de terceros
 
-El código propio de Nimbo se distribuye bajo MIT, copyright (c) 2026 fandres323.
+El código propio de Nimbo se distribuye bajo MIT, copyright (c) 2026 fandres.
 MIT no sustituye las licencias de las bibliotecas, los complementos ni las
 herramientas incorporadas. Consulte LICENSE-Nimbo-MIT.txt.
 
@@ -20,7 +20,7 @@ esas modificaciones; Nimbo no impone restricciones adicionales a esos derechos.
 Consulte REEMPLAZAR-BIBLIOTECAS.txt.
 
 FUENTES
-La entrega se acompaña de Nimbo-0.5.0-beta.1-sources.zip, con el código de Nimbo,
+La entrega se acompaña de Nimbo-0.6.0-rc.1-sources.zip, con el código de Nimbo,
 fuentes de Qt/PySide6 y las fuentes/avisos adicionales identificados en la
 construcción. Conserve y facilite ese archivo junto a los binarios al redistribuir.
 Su contenido incluye las instrucciones y el inventario con versiones y SHA-256.

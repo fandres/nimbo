@@ -22,6 +22,8 @@ def run(command, **kwargs):
 
 
 def target():
+    if sys.platform == 'darwin' and platform.machine().lower() in ('arm64','x86_64'):
+        return 'macos'
     if platform.machine().lower() not in ('x86_64', 'amd64'):
         raise SystemExit('This release targets x86-64 only.')
     if sys.platform == 'win32':
@@ -31,7 +33,7 @@ def target():
         if release.get('ID') != 'debian' or release.get('VERSION_ID') != '13':
             raise SystemExit('Build the Linux package on Debian 13, not on the development host.')
         return 'linux'
-    raise SystemExit('Build on Debian 13 or Windows 11.')
+    raise SystemExit('Build on Debian 13, Windows 11 or macOS (Apple Silicon / Intel).')
 
 
 def main():
@@ -55,27 +57,38 @@ def main():
     version = tomllib.loads((ROOT / 'pyproject.toml').read_text())['project']['version']
     version = re.sub(r'a(\d+)$', r'-alpha.\1', version)
     version = re.sub(r'b(\d+)$', r'-beta.\1', version)
+    version = re.sub(r'rc(\d+)$', r'-rc.\1', version)
     output = ROOT / 'dist'
     output.mkdir(exist_ok=True)
-    basename = f'Nimbo-{version}-{system}-x86_64'
-    artifact = output / (basename + ('.AppImage' if system == 'linux' else '.zip'))
+    architecture='arm64' if platform.machine().lower()=='arm64' else 'x86_64'
+    basename = f'Nimbo-{version}-{system}-{architecture}'
+    artifact = output / (basename + ('.AppImage' if system == 'linux' else '.dmg' if system == 'macos' else '.zip'))
     if artifact.exists():
         raise SystemExit(f'Refusing to overwrite {artifact}; move it first.')
     with tempfile.TemporaryDirectory(prefix='nimbo-build-') as temporary:
         work = Path(temporary)
+        icon=ROOT/'packaging/nimbo.ico'
+        extra=[]
+        if system=='macos':
+            from macos import app_icon
+            icon=app_icon(ROOT,work)
+            extra=['--osx-bundle-identifier','io.github.fandres.nimbo','--target-architecture',architecture]
         run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--onedir',
              '--additional-hooks-dir', ROOT / 'packaging/hooks',
              '--exclude-module', 'readline',
              '--windowed', '--name', 'Nimbo', '--paths', ROOT / 'src',
              '--add-data', str(ROOT/'src/mi_negocio/assets')+os.pathsep+'mi_negocio/assets',
-             '--icon', ROOT/'packaging/nimbo.ico',
+             '--icon', icon, *extra,
              '--distpath', work / 'dist', '--workpath', work / 'work', '--specpath', work,
              ROOT / 'packaging/entry.py'])
         bundle = work / 'dist/Nimbo'
-        executable = bundle / ('Nimbo.exe' if system == 'windows' else 'Nimbo')
+        if system=='macos':
+            bundle=work/'dmg';bundle.mkdir()
+            shutil.copytree(work/'dist/Nimbo.app',bundle/'Nimbo.app',symlinks=True)
+        executable = bundle / ('Nimbo.app/Contents/MacOS/Nimbo' if system=='macos' else 'Nimbo.exe' if system == 'windows' else 'Nimbo')
         environment = dict(os.environ, QT_QPA_PLATFORM='offscreen')
         run([executable, '--smoke-test'], env=environment, timeout=30)
-        shutil.copy2(ROOT / 'docs/releases/LEEME-beta.txt', bundle)
+        shutil.copy2(ROOT / 'docs/releases/LEEME-rc.txt', bundle)
         if system == 'windows':
             shutil.copy2(ROOT / 'docs/releases/PRUEBA-WINDOWS11.txt', bundle)
         shutil.copy2(ROOT / 'LICENSE', bundle / 'LICENSE-Nimbo-MIT.txt')
@@ -99,6 +112,9 @@ def main():
         collect(bundle, ROOT)
         if system == 'windows':
             shutil.make_archive(str(output / basename), 'zip', root_dir=bundle.parent, base_dir=bundle.name)
+        elif system=='macos':
+            from macos import create_dmg
+            create_dmg(bundle,artifact,work,version,environment)
         else:
             appdir = work / 'Nimbo.AppDir'
             appdir.mkdir()
@@ -120,7 +136,7 @@ def main():
     manifest = dict(version=version, target=system, architecture=platform.machine(),
                     python=platform.python_version(), build_os=platform.platform(),
                     distribution=platform.freedesktop_os_release() if system == 'linux' else {}, packages=freeze.splitlines(),
-                    smoke_test='passed', execution_environment=args.execution_environment, desktop_test='pending', sha256=digest, build_tools_sha256=tools)
+                    smoke_test='passed', execution_environment=args.execution_environment, desktop_test='pending', macos_signing='ad-hoc; not notarized' if system=='macos' else None, sha256=digest, build_tools_sha256=tools)
     artifact.with_suffix(artifact.suffix + '.json').write_text(json.dumps(manifest, indent=2))
     print(f'Built {artifact}. Real desktop testing is still required.')
 

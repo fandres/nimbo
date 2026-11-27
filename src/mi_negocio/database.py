@@ -81,9 +81,9 @@ def open_database(path: Path):
         connection.execute('PRAGMA foreign_keys=ON')
         connection.create_function('casefold',1,str.casefold,deterministic=True)
         version = connection.execute('PRAGMA user_version').fetchone()[0]
-        if version > 29:
+        if version > 30:
             raise StorageError('Esta base pertenece a una versión más reciente. Actualiza la aplicación.')
-        if version < 29:
+        if version < 30:
             if existing_data:
                 backup_database(connection,path)
             # One outer transaction covers every migration, including old catalog schemas.
@@ -196,6 +196,9 @@ def open_database(path: Path):
                 if connection.execute('PRAGMA user_version').fetchone()[0] == 28:
                     from .quick_entries import migrate_quick_entries
                     migrate_quick_entries(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 29:
+                    from .contacts import migrate_contacts
+                    migrate_contacts(connection)
         connection.execute('SELECT id,code FROM products LIMIT 0')
         return connection
     except (OSError, sqlite3.Error, StorageError) as error:

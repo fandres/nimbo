@@ -4,6 +4,7 @@ from PySide6.QtCore import QSettings
 from .backup_archive import BackupError,portable_preferences
 
 DEFAULTS = {
+    'business/name':'Mi negocio',
     'purchases/show_current_month_total':False,
     'sales/require_customer_identification':False,
     'sales/vat_enabled_default':False,
@@ -17,7 +18,7 @@ class BackupPreferences:
         self.settings=settings if settings is not None else QSettings('Nimbo','Nimbo')
 
     def export(self):
-        return {key:self.settings.value(key,default,type=bool) for key,default in DEFAULTS.items()}
+        return {key:self.settings.value(key,default,type=type(default)) for key,default in DEFAULTS.items()}
 
     def apply(self,values):
         portable_preferences(values)

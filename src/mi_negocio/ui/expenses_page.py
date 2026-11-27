@@ -181,11 +181,20 @@ class ExpensesPage(QWidget):
             self.table.item(i,4).setForeground(QColor('#8995aa' if row['cancelled'] else '#137844' if row['paid'] else '#975d00'))
             label='Ver tarjeta' if row['origin']=='card' else 'Ver venta' if row['origin']=='sale' else 'Ver préstamo' if row['origin']=='loan' else 'Ver historial' if row['cancelled'] else 'Editar' if row['paid'] else 'Marcar pagado'
             button=QPushButton(label)
+            button.setStyleSheet('font-size: 12px; padding: 7px 10px;')
+            button.setSizePolicy(QSizePolicy.Minimum,QSizePolicy.Fixed)
+            button.setToolTip(label)
             if row['origin']=='manual' and not row['paid'] and not row['cancelled']:button.setObjectName('primary')
             button.clicked.connect(lambda checked=False,r=row:self.open_row(r,mark_paid=r['origin']=='manual' and not r['paid'] and not r['cancelled']))
             kind={'manual':'expense','sale':'sale','loan':'loan_payment','card':'card_charge'}[row['origin']]
             key=row['order_id'] if row['origin'] in ('loan','card') else row['source_id']
-            self.table.setCellWidget(i,6,with_attachment(button,self.repository.connection,kind,key))
+            actions=with_attachment(button,self.repository.connection,kind,key)
+            actions.layout().setContentsMargins(4,0,4,0)
+            actions.layout().setAlignment(Qt.AlignVCenter)
+            self.table.setCellWidget(i,6,actions)
+            actions.ensurePolished()
+            # Allow for the table item's padding as well as both buttons.
+            self.table.setColumnWidth(6,max(self.table.columnWidth(6),actions.sizeHint().width()+24))
         self.count.setText(('Comisiones: '+self.platform.currentText()+' · ' if self.platform.currentData() is not None else '')+self.date_basis.currentText()+' · '+f"{self.filtered_summary['count']} gastos vigentes · {sum(r['cancelled'] for r in self.rows)} anulados (no suman al total). Doble clic para ver o editar.")
 
     def show_all_movements(self):

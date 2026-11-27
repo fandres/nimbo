@@ -1,4 +1,4 @@
-"""Configuración acotada a formas de pago y cuentas."""
+"""Configuración organizada por áreas del negocio."""
 from decimal import Decimal, InvalidOperation
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QLineEdit,QCheckBox,QComboBox,QPushButton,QTableWidget,QTableWidgetItem,QHeaderView,QTabWidget,QScrollArea,QMessageBox)
@@ -103,9 +103,14 @@ class SettingsPage(QWidget):
     settings_changed=Signal()
     def __init__(self,repository,parent=None,preferences=None):
         super().__init__(parent);root=QVBoxLayout(self);root.setContentsMargins(24,18,24,18)
-        root.addWidget(note('Configuración','heading'));root.addWidget(note('Personaliza tus formas de pago y cuentas. Los cambios no alteran ventas anteriores.'))
+        root.addWidget(note('Configuración','heading'));root.addWidget(note('Elige un grupo y luego el ajuste que necesitas.'))
         self.preferences=preferences if preferences is not None else DisplayPreferences()
         tabs=QTabWidget();root.addWidget(tabs)
+        from .business_settings import BusinessSettings
+        from ..backup_archive import database_path
+        self.business=BusinessSettings(self.preferences,database_path(repository.connection).parent/'logo.png')
+        self.business.changed.connect(self.settings_changed.emit)
+        tabs.addTab(self.business,'Mi negocio')
         root.addWidget(note('Nimbo · MIT © 2026 fandres. Utiliza Qt / PySide6 bajo LGPLv3. Licencias, avisos y sustitución de bibliotecas: consulta los archivos incluidos con el programa.'))
         display=QWidget();display_box=QVBoxLayout(display)
         display_box.addWidget(note('Información de compras','cardTitle'))
@@ -204,6 +209,21 @@ class SettingsPage(QWidget):
         for title,editor in [('Formas de pago',self.method_editor),('Cuentas',self.account_editor),('Transportadoras',CarriersEditor(repository))]:
             scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(editor);tabs.addTab(scroll,title);editor.changed.connect(self.settings_changed.emit)
             self.unsaved_trackers.append(UnsavedSettingsTracker(editor))
+        # Keep existing editors and their state; only regroup their navigation.
+        pages={tabs.tabText(i):tabs.widget(i) for i in range(tabs.count())}
+        while tabs.count():tabs.removeTab(0)
+        self.groups=tabs;self.sections={}
+        for group,titles in [
+            ('General',['Mi negocio','Visualización','Ingreso rápido','Copias de seguridad']),
+            ('Ventas y compras',['Ventas','Costos de compras','IVA','Inventario','Transportadoras']),
+            ('Dinero y gastos',['Cuentas','Formas de pago','Dinero / tarjetas','Gastos']),
+        ]:
+            sections=QTabWidget();sections.setAccessibleName('Ajustes de '+group)
+            for title in titles:
+                caption={'Dinero / tarjetas':'Tarjetas','Gastos':'Categorías de gastos'}.get(title,title)
+                sections.addTab(pages[title],caption)
+            tabs.addTab(sections,group);self.sections[group]=sections
+        tabs.setAccessibleName('Grupos de configuración')
         self.backup_page.has_unsaved_changes=lambda:any(tracker.dirty() for tracker in self.unsaved_trackers)
         self.purchase_concepts.rules_editor.changed.connect(self.settings_changed)
 

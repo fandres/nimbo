@@ -27,7 +27,7 @@ def collect(bundle, root):
                     target = destination / 'Debian' / binary.replace(':', '_') / 'copyright'
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(copyright_file, target)
-    files = sorted(str(p.relative_to(bundle)) for p in bundle.rglob('*') if p.is_file() and ('.so' in p.name or p.suffix.lower() in ('.dll', '.pyd')))
+    files = sorted(str(p.relative_to(bundle)) for p in bundle.rglob('*') if p.is_file() and ('.so' in p.name or p.suffix.lower() in ('.dll', '.pyd', '.dylib')))
     (bundle / 'bundled-libraries.json').write_text(json.dumps(files, indent=2))
     (bundle / 'debian-library-sources.json').write_text(json.dumps(list(packages.values()), indent=2))
     (root / 'dist' / ('license-inventory-' + sys.platform + '.json')).write_text(json.dumps(list(packages.values()), indent=2))

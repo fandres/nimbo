@@ -15,12 +15,13 @@ import zipfile
 from .version import VERSION
 from .storage import StorageError
 
-SCHEMA_VERSION = 29
+SCHEMA_VERSION = 30
 MAX_FILE = 2 * 1024**3
 MAX_TOTAL = 8 * 1024**3
 MAX_ENTRIES = 100000
 MAX_MANIFEST = 16 * 1024**2
 PORTABLE_KEYS = (
+    'business/name',
     'purchases/show_current_month_total', 'sales/require_customer_identification',
     'sales/vat_enabled_default', 'purchases/vat_enabled_default',
     'sales/require_retention_documents',
@@ -32,7 +33,9 @@ class BackupError(Exception):
 
 
 def portable_preferences(values):
-    if not isinstance(values, dict) or any(key not in PORTABLE_KEYS or type(value) is not bool for key, value in values.items()):
+    if not isinstance(values, dict) or any(key not in PORTABLE_KEYS or
+            (not isinstance(value,str) or not value.strip() or len(value)>120 if key=='business/name' else type(value) is not bool)
+            for key, value in values.items()):
         raise BackupError('Las preferencias del respaldo no son válidas.')
     return values
 
@@ -89,6 +92,7 @@ def check_database(path):
             for table,columns in expected_schema().items():
                 # Schema 29 only adds these independent draft tables.
                 if version==28 and table in ('quick_entries','quick_entry_settings'):continue
+                if version<30 and table in ('contacts','contact_sales','contact_purchases'):continue
                 actual={c[1]:c[2].upper() for c in db.execute('PRAGMA table_info("'+table+'")')}
                 if table not in tables or any(actual.get(name)!=kind for name,kind in columns.items()):
                     raise BackupError('La estructura de la base está incompleta o no es compatible: '+table)

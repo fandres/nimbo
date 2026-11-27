@@ -62,11 +62,19 @@ class PurchaseDialog(QDialog):
         self.header,header=section('1 · Proveedor y fecha')
         fields=QGridLayout(); self.supplier=QLineEdit(); self.supplier.setPlaceholderText('Proveedor · obligatorio')
         self.supplier_alias=QLineEdit();self.supplier_alias.setMaxLength(100);self.supplier_alias.setPlaceholderText('Ej. AlgoLaser · opcional')
-        suppliers=self.purchases.supplier_suggestions()
-        known={value.casefold() for name,alias in suppliers for value in (name,alias) if value}
-        suppliers.extend((name,'') for name in self.catalog.list_options('brand') if name.casefold() not in known)
-        self.supplier_suggestions={((alias+' · '+name) if alias else name):(name,alias)
-                                   for name,alias in sorted(suppliers,key=lambda pair:(pair[1] or pair[0]).casefold())}
+        from ..contacts import ContactsRepository
+        contacts=ContactsRepository(self.purchases.connection).list('supplier')
+        self.supplier_suggestions={};self.supplier_contact_ids={};self.selected_contact_id=None
+        for contact in contacts:
+            name,alias=contact['name'],contact['alias']
+            label=(alias+' · '+name) if alias else name
+            if label in self.supplier_suggestions:label+=f" · #{contact['id']}"
+            self.supplier_suggestions[label]=(name,alias)
+            self.supplier_contact_ids[label]=contact['id']
+        known={value.casefold() for name,alias in self.supplier_suggestions.values() for value in (name,alias) if value}
+        for name in self.catalog.list_options('brand'):
+            if name.casefold() not in known:self.supplier_suggestions[name]=(name,'')
+        self.supplier.textEdited.connect(lambda:self.clear_contact_selection())
         self.supplier.setPlaceholderText('Escribe para buscar un proveedor o agregar uno nuevo')
         for field in (self.supplier,self.supplier_alias):
             completer=QCompleter(list(self.supplier_suggestions),field)
@@ -181,7 +189,11 @@ class PurchaseDialog(QDialog):
                 panel.layout().setContentsMargins(12,padding,12,padding)
         if hasattr(self,'summary_grid'): self._arrange(self.width()<1050)
 
+    def clear_contact_selection(self):
+        self.selected_contact_id=None
+
     def select_supplier(self,text):
+        self.selected_contact_id=self.supplier_contact_ids.get(text)
         if text in self.supplier_suggestions:
             name,alias=self.supplier_suggestions[text]
             self.supplier.setText(name);self.supplier_alias.setText(alias)
@@ -435,8 +447,8 @@ class PurchaseDialog(QDialog):
         self.save_button.setEnabled(False)
         try:
             draft=self.draft()
-            row=(self.purchases.update(self.purchase_id,draft,expected_revision=self.revision) if self.purchase_id else
-                 self.purchases.create(draft,request_id=self.request_id))
+            row=(self.purchases.update(self.purchase_id,draft,expected_revision=self.revision,contact_id=self.selected_contact_id) if self.purchase_id else
+                 self.purchases.create(draft,request_id=self.request_id,contact_id=self.selected_contact_id))
             self.saved.emit(row['id']); self.accept()
         except (ValidationError,StorageError) as error: self.error.setText(error_text(error))
         finally: self.save_button.setEnabled(True)

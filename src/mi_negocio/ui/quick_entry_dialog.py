@@ -30,9 +30,12 @@ class OptionsDelegate(QStyledItemDelegate):
     def createEditor(self,parent,option,index):
         editor=QComboBox(parent);editor.setEditable(True);editor.addItem('');editor.addItems(self.options)
         editor.setInsertPolicy(QComboBox.NoInsert)
+        editor.setStyleSheet('QComboBox {padding: 0px 20px 0px 4px; min-height: 0px; border-radius: 3px;} QComboBox QLineEdit {padding: 0px; min-height: 0px; border: none; background: transparent;}')
         editor.completer().setCaseSensitivity(Qt.CaseInsensitive);editor.completer().setFilterMode(Qt.MatchContains)
         editor.completer().setCompletionMode(QCompleter.PopupCompletion)
         return editor
+    def updateEditorGeometry(self,editor,option,index):
+        editor.setGeometry(option.rect.adjusted(1,1,-1,-1))
     def setEditorData(self,editor,index):editor.setEditText(index.data() or '')
     def setModelData(self,editor,model,index):model.setData(index,editor.currentText())
 
@@ -116,6 +119,9 @@ class QuickEntryDialog(QDialog):
         status.setFlags(status.flags() & ~Qt.ItemIsEditable)
         for col in range(self.table.columnCount()):
             item=self.table.item(row,col);item.setToolTip(message)
+            if record and col<len(self.fields):
+                issue=record.get('error_fields',{}).get(self.fields[col][0])
+                if issue:item.setToolTip(issue)
             if posted:item.setFlags(item.flags() & ~Qt.ItemIsEditable)
             item.setForeground(QColor('#137844' if posted else '#ac2938' if record else '#183052'))
             item.setBackground(QColor('#f0faf4' if posted else '#fff0f1' if record else '#ffffff'))
@@ -161,7 +167,7 @@ class QuickEntryDialog(QDialog):
 
     def persist(self,checked=False,*,retry=False):
         self.save_button.setFocus()  # Commit any active cell editor before reading.
-        posted=pending=0;failed=False;errors=[]
+        posted=pending=0;failed=False;errors=[];first_issue=None
         self.save_button.setEnabled(False)
         try:
             for row in range(self.table.rowCount()):
@@ -176,12 +182,23 @@ class QuickEntryDialog(QDialog):
                     errors.append(f'Fila {row+1}: {exc}');failed=True;continue
                 self.records[row]=result;self.original[row]=payload
                 self.table.blockSignals(True);self.render_state(row);self.table.blockSignals(False)
-                if result['operation_id'] is None:pending+=1
+                if result['operation_id'] is None:
+                    pending+=1
+                    if first_issue is None:
+                        fields=result.get('error_fields',{})
+                        first_issue=next(((row,col) for col,(key,_) in enumerate(self.fields) if key in fields),None)
                 else:posted+=1
             self.show_row_details(self.table.currentRow())
             self.dirty=failed
             self.status.setText(f'{posted} registradas · {pending} pendientes guardadas.'+(' No se guardaron: '+' · '.join(errors) if failed else ' Puedes cerrar y retomarlas desde Movimientos.'))
             self.saved.emit()
+            if first_issue is not None:
+                row,col=first_issue
+                self.table.setCurrentCell(row,col)
+                self.table.scrollToItem(self.table.item(row,col))
+                self.table.setFocus()
+                self.show_row_details(row)
+                self.table.editItem(self.table.item(row,col))
         finally:self.save_button.setEnabled(True)
 
     def reject(self):

@@ -57,6 +57,9 @@ class MainWindow(QMainWindow):
         brand = QLabel('Mi negocio')
         brand.setObjectName('sidebarBrand')
         brand.setAlignment(Qt.AlignCenter)
+        brand.setTextFormat(Qt.PlainText)
+        brand.setWordWrap(True)
+        brand.setFixedWidth(sidebar.width()-side.contentsMargins().left()-side.contentsMargins().right())
         side.addWidget(brand)
         side.addSpacing(4)
         nav_scroll = QScrollArea()
@@ -73,7 +76,7 @@ class MainWindow(QMainWindow):
         self.nav_group.setExclusive(True)
         for key, title, enabled in [('home', 'Inicio', True), ('sales', 'Ventas', True),
             ('purchases', 'Compras', True), ('expenses', 'Gastos', True), ('inventory', 'Inventario', True), ('catalog', 'Productos', True),
-            ('money', 'Dinero', True), ('reports', 'Informes', True), ('settings', 'Configuración', True)]:
+            ('contacts', 'Contactos', True), ('money', 'Dinero', True), ('reports', 'Informes', True), ('settings', 'Configuración', True)]:
             button = QPushButton()
             button.setObjectName('navButton')
             body = QVBoxLayout(button)
@@ -120,6 +123,21 @@ class MainWindow(QMainWindow):
         sales = SalesRepository(repository.connection)
         self.sales_page = SalesPage(repository, settings, sales, self, preferences)
         self.settings_page = SettingsPage(settings, self, preferences)
+        if logo_path is not None:
+            self.settings_page.business.logo_path=Path(logo_path)
+            self.settings_page.business.refresh_preview()
+        self.business_logo=label
+        self.business_name=brand
+        def refresh_business():
+            brand.setText(preferences.business_name())
+            brand.setToolTip(preferences.business_name())
+            path=self.settings_page.business.logo_path
+            pixmap=QPixmap(str(path)) if path.is_file() else QPixmap()
+            label.setFixedSize(110,56)
+            label.setAlignment(Qt.AlignCenter)
+            label.setPixmap(pixmap.scaled(110,56,Qt.KeepAspectRatio,Qt.SmoothTransformation) if not pixmap.isNull() else app_icon().pixmap(56,56))
+        self.settings_page.business.changed.connect(refresh_business)
+        refresh_business()
         from ..expenses_repository import ExpensesRepository
         from .expenses_page import ExpensesPage
         self.expenses_page=ExpensesPage(ExpensesRepository(repository.connection),settings,self)
@@ -175,18 +193,26 @@ class MainWindow(QMainWindow):
         from .reports_page import ReportsPage
         self.reports_page = ReportsPage(repository.connection, self)
         self.pages.addWidget(self.reports_page)
+        from .contacts_page import ContactsPage
+        self.contacts_page=ContactsPage(repository.connection,self)
+        self.pages.addWidget(self.contacts_page)
+        self.contacts_page.open_sale.connect(self.sales_page.open_sale_detail)
+        self.contacts_page.open_purchase.connect(self.purchases_page._open)
+        self.sales_page.sales_changed.connect(self.contacts_page.refresh)
+        self.purchases_page.purchases_changed.connect(self.contacts_page.refresh)
         self.navigate('home')
 
     def navigate(self, page: str) -> None:
-        if page not in ('home', 'catalog', 'sales', 'settings', 'purchases', 'inventory', 'expenses', 'money', 'reports'):
+        if page not in ('home', 'catalog', 'sales', 'settings', 'purchases', 'inventory', 'expenses', 'money', 'reports', 'contacts'):
             return
-        target = {'home': self.home_page, 'catalog': self.catalog_page, 'sales': self.sales_page, 'settings': self.settings_page, 'purchases': self.purchases_page, 'inventory': self.inventory_page, 'expenses': self.expenses_page,'money':self.money_page, 'reports':self.reports_page}[page]
+        target = {'home': self.home_page, 'catalog': self.catalog_page, 'sales': self.sales_page, 'settings': self.settings_page, 'purchases': self.purchases_page, 'inventory': self.inventory_page, 'expenses': self.expenses_page,'money':self.money_page, 'reports':self.reports_page,'contacts':self.contacts_page}[page]
         self.pages.setCurrentWidget(target)
         self.catalog_page.new_shortcut.setEnabled(page == 'catalog')
         self.sales_page.new_shortcut.setEnabled(page == 'sales')
         self.purchases_page.new_shortcut.setEnabled(page == 'purchases')
         self.nav_buttons[page].setChecked(True)
-        self.setWindowTitle(APP_NAME + ' · ' + {'home': 'Inicio', 'catalog': 'Catálogo de productos y servicios', 'sales': 'Ventas', 'settings': 'Configuración', 'purchases': 'Compras', 'inventory': 'Inventario', 'expenses': 'Gastos','money':'Dinero', 'reports':'Informes'}[page])
+        self.setWindowTitle(APP_NAME + ' · ' + {'home': 'Inicio', 'catalog': 'Catálogo de productos y servicios', 'sales': 'Ventas', 'settings': 'Configuración', 'purchases': 'Compras', 'inventory': 'Inventario', 'expenses': 'Gastos','money':'Dinero', 'reports':'Informes','contacts':'Contactos'}[page])
+        if page == 'contacts':self.contacts_page.refresh()
         if page == 'reports':self.reports_page.refresh()
         if page == 'money':self.money_page.refresh()
         if page == 'expenses':

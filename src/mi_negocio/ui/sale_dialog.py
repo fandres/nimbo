@@ -80,6 +80,10 @@ class SaleDialog(QDialog):
         self.customer_phone=QLineEdit();self.customer_phone.setPlaceholderText('Ej. +57 300 123 4567')
         extras.addLayout(field('Alias o detalles · opcional',self.customer_alias),2);extras.addLayout(field('Celular · opcional',self.customer_phone),1)
         identity.addWidget(self.customer_extras);self.customer_extras.hide()
+        from .contact_picker import ContactPicker
+        self.contact_picker=ContactPicker(self.sales.connection,'customer',self.customer,
+            {'identification':self.customer_identification,'email':self.customer_email,
+             'alias':self.customer_alias,'phone':self.customer_phone})
         self.customer_extras_toggle.toggled.connect(self.customer_extras.setVisible)
         self._update_identification_requirement()
         self.product_card,products=card('Productos',left)
@@ -659,7 +663,7 @@ class SaleDialog(QDialog):
             draft=SaleDraft(self.sold_on.date().toPython(),self.invoice.text(),tuple(self.lines),self.selected_method.id,self.account.currentData(),self.shipping.isChecked(),money(self.shipping_charged.text()) if self.shipping.isChecked() else 0,money(self.shipping_cost.text()) if self.shipping.isChecked() else 0,customer_name=self.customer.text(),carrier_id=self.carrier.currentData() if self.shipping.isChecked() else None,destination_city=self.city.text() if self.shipping.isChecked() else "",has_withholding=self.withholding.isChecked(),tracking_number=self.tracking.text() if self.shipping.isChecked() else "",customer_identification=self.customer_identification.text(),customer_email=self.customer_email.text(),customer_alias=self.customer_alias.text(),customer_phone=self.customer_phone.text(),**self.vat.values(),commission_override=self._fee(self.totals().total_cents) if self.adjust_fee.isChecked() else None)
             receipt=ReceiptInput(self.receipt_date.date().toPython(),self.account.currentData(),money(self.commission.text())) if self.received.isChecked() else None
             shipping=ShippingPaymentInput(self.shipping_date.date().toPython(),self.shipping_account.currentData(),self.shipping_method.currentData()) if self.shipping.isChecked() and self.shipping_paid.isChecked() else None
-            result=self.sales.create(draft,request_id=self.request_id,expected_method=self.selected_method,receipt=receipt,shipping_payment=shipping)
+            result=self.sales.create(draft,request_id=self.request_id,expected_method=self.selected_method,receipt=receipt,shipping_payment=shipping,contact_id=self.contact_picker.selected_id)
             self.saved_id=result['id'];self.saved.emit(self.saved_id);self.accept()
         except (ValidationError,StorageError) as e:self.show_error(error_text(e))
         finally:self.save.setEnabled(self.saved_id is None)

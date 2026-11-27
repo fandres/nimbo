@@ -15,8 +15,8 @@ fijadas si es necesario. No se requiere firma ni clave del autor de Nimbo.
 
 LINUX
 Extraiga el AppImage en una carpeta propia:
-  chmod +x Nimbo-0.5.0-beta.1-linux-x86_64.AppImage
-  ./Nimbo-0.5.0-beta.1-linux-x86_64.AppImage --appimage-extract
+  chmod +x Nimbo-0.6.0-rc.1-linux-x86_64.AppImage
+  ./Nimbo-0.6.0-rc.1-linux-x86_64.AppImage --appimage-extract
 Dentro de squashfs-root/usr/_internal/PySide6/Qt/lib están las bibliotecas Qt;
 los módulos PySide6 y Shiboken están en los respectivos directorios de _internal.
 Reemplace bibliotecas y plugins por versiones compatibles. Ejecute:
@@ -26,9 +26,18 @@ Para cambios de ABI, reconstruya desde las fuentes con Python 3.13 y PySide6,
 adaptando las comprobaciones de versión de packaging/build.py si corresponde.
 
 FUENTES Y RECONSTRUCCIÓN
-Consulte el archivo Nimbo-0.5.0-beta.1-sources.zip entregado junto a los binarios.
+Consulte el archivo Nimbo-0.6.0-rc.1-sources.zip entregado junto a los binarios.
 Incluye código de Nimbo, scripts de empaquetado y fuentes de las bibliotecas.
 Las instrucciones oficiales de construcción están en los README y documentos
 contenidos en cada archivo fuente. Los manifiestos de la entrega indican las
 versiones utilizadas; las bibliotecas no se han modificado para Nimbo.
 Las dependencias externas del sistema operativo deben estar disponibles.
+
+MACOS (RC1)
+Copie Nimbo.app del DMG a una carpeta de prueba. Las bibliotecas y frameworks
+se encuentran en Contents/Frameworks, con recursos en Contents/Resources.
+Use bibliotecas compatibles con la arquitectura del paquete (arm64 o x86_64).
+Tras reemplazarlas, puede volver a firmar localmente la copia con:
+  codesign --force --deep --sign - Nimbo.app
+La firma ad-hoc no requiere una clave del autor. Para reconstruir use Python 3.13,
+packaging/requirements.txt y python packaging/build.py en macOS.

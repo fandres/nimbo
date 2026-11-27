@@ -103,7 +103,7 @@ class PurchasesRepository:
                  cost.converted_on.isoformat() if cost.converted_on else None,
                  convert_to_cop(cost.amount_cents, cost.currency, cost.exchange_rate)))
 
-    def create(self, draft, *, request_id):
+    def create(self, draft, *, request_id, contact_id=None):
         payload = serialized(asdict(draft))
         if not request_id:
             raise StorageError('Falta el identificador de guardado.')
@@ -112,6 +112,8 @@ class PurchasesRepository:
             if existing:
                 if normalized_payload(existing['request_payload']) != normalized_payload(payload):
                     raise StorageError('Esta solicitud ya se guardó con otros datos. Abre la compra para corregirla.')
+                from .contacts import ContactsRepository
+                ContactsRepository(self.connection).check_replay('supplier',existing['id'],contact_id)
                 return self._get(existing['id'])
             draft = automatic_allocations(apply_invoice_vat(draft))
             calculate_purchase_totals(draft)
@@ -121,6 +123,9 @@ class PurchasesRepository:
                 (request_id, payload, draft.purchased_on.isoformat(), draft.supplier.strip(), draft.reference.strip(),
                  int(draft.costs_complete), timestamp, timestamp))
             self._write_lines(cursor.lastrowid, draft)
+            from .contacts import ContactsRepository
+            ContactsRepository(self.connection).capture('supplier',cursor.lastrowid,
+                dict(name=draft.supplier,alias=draft.supplier_alias),contact_id)
             return self._get(cursor.lastrowid)
 
     def _editable(self, purchase_id, expected_revision):
@@ -136,7 +141,7 @@ class PurchasesRepository:
         self.connection.execute('INSERT INTO purchase_revisions(purchase_id,revision,changed_at,snapshot) VALUES(?,?,?,?)',
                                 (previous['id'], previous['revision'], now(), serialized(snapshot)))
 
-    def update(self, purchase_id, draft, *, expected_revision):
+    def update(self, purchase_id, draft, *, expected_revision, contact_id=None):
         with operation(self.connection):
             previous = self._editable(purchase_id, expected_revision)
             draft = automatic_allocations(apply_invoice_vat(draft))
@@ -153,6 +158,11 @@ class PurchasesRepository:
             self.connection.execute('''UPDATE purchases SET purchased_on=?,supplier=?,reference=?,costs_complete=?,
                 revision=revision+1,updated_at=? WHERE id=?''',
                 (draft.purchased_on.isoformat(), draft.supplier.strip(), draft.reference.strip(), int(draft.costs_complete), now(), purchase_id))
+            if contact_id is not None or draft.supplier.strip()!=previous['supplier']:
+                from .contacts import ContactsRepository
+                self.connection.execute('DELETE FROM contact_purchases WHERE purchase_id=?',(purchase_id,))
+                ContactsRepository(self.connection).capture('supplier',purchase_id,
+                    dict(name=draft.supplier,alias=draft.supplier_alias),contact_id)
             return self._get(purchase_id)
 
     def cancel(self, purchase_id, reason, *, expected_revision):

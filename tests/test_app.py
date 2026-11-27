@@ -24,6 +24,10 @@ def test_external_data_path_survives_working_directory_change(qapp, tmp_path, mo
         assert app.data_directory() == directory
         directory = tmp_path / 'datos personales' / 'Fandres' / 'MiNegocio'
         monkeypatch.setattr(QStandardPaths, 'writableLocation', lambda location: str(directory))
+    elif sys.platform == 'darwin':
+        assert directory.is_absolute() and directory.parts[-2:]==('Fandres','MiNegocio')
+        directory=tmp_path/'datos personales'/'Fandres'/'MiNegocio'
+        monkeypatch.setattr(QStandardPaths,'writableLocation',lambda location:str(directory))
     else:
         assert directory.is_relative_to(tmp_path / 'datos personales')
     repository = CatalogRepository(directory / 'catalog.sqlite3')
@@ -83,8 +87,8 @@ def test_nimbo_name_preserves_storage_identity(qapp,tmp_path,monkeypatch):
     app.configure_identity(qapp)
     assert qapp.applicationDisplayName()=='Nimbo'
     assert not qapp.windowIcon().pixmap(32,32).isNull()
-    assert qapp.applicationVersion()=='0.6.0b2'
-    root = Path(os.environ['APPDATA']) if sys.platform == 'win32' else tmp_path
+    assert qapp.applicationVersion()=='0.6.0rc1'
+    root = Path(os.environ['APPDATA']) if sys.platform == 'win32' else Path.home()/'Library'/'Application Support' if sys.platform=='darwin' else tmp_path
     assert app.data_directory() == root / 'Fandres' / 'MiNegocio'
 
 

@@ -118,7 +118,7 @@ class SalesRepository:
     def get(self, sale_id):
         with operation(self.connection): return self._get(sale_id)
 
-    def create(self,draft,*,request_id,expected_method,receipt=None,shipping_payment=None):
+    def create(self,draft,*,request_id,expected_method,receipt=None,shipping_payment=None,contact_id=None):
         validate_sale(draft)
         if not request_id: raise StorageError('Falta el identificador de guardado.')
         payload=json.dumps([asdict(draft),asdict(expected_method),asdict(receipt) if receipt else None,asdict(shipping_payment) if shipping_payment else None],default=str,sort_keys=True)
@@ -126,6 +126,8 @@ class SalesRepository:
             existing=self.connection.execute('SELECT id,request_payload FROM sales WHERE request_id=?',(request_id,)).fetchone()
             if existing:
                 if existing['request_payload']!=payload: raise StorageError('La solicitud ya fue guardada con otros datos. Abre una nueva venta.')
+                from .contacts import ContactsRepository
+                ContactsRepository(self.connection).check_replay('customer',existing['id'],contact_id)
                 return self._get(existing['id'])
             method=self.connection.execute('SELECT * FROM payment_methods WHERE id=? AND enabled=1',(draft.method_id,)).fetchone()
             if not method or expected_method.id!=draft.method_id:
@@ -166,6 +168,10 @@ class SalesRepository:
             self._validate_withholding(self._get(key),draft.has_withholding,receipt.commission_cents if receipt else None)
             if receipt: self._receipt(key,receipt)
             if shipping_payment: self._shipping(key,shipping_payment)
+            from .contacts import ContactsRepository
+            ContactsRepository(self.connection).capture('customer',key,dict(name=draft.customer_name,
+                identification=draft.customer_identification,email=draft.customer_email,
+                phone=draft.customer_phone,alias=draft.customer_alias),contact_id)
             return self._get(key)
 
     def _validate_withholding(self,sale,enabled,commission=None):
