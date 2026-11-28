@@ -1,0 +1,15 @@
+{
+  "business": "Papel y Punto — DEMOSTRACIÓN",
+  "as_of": "2026-11-27",
+  "products": 8,
+  "services": 2,
+  "sales": 174,
+  "purchases": 6,
+  "pending_sales": 2,
+  "pending_expenses": 2,
+  "expenses": 36,
+  "incomplete_expenses": 1,
+  "captured_on": "2026-11-27",
+  "size": "1440x1000",
+  "renderer": "Qt QWidget.grab, offscreen; interfaz real sin retoques"
+}

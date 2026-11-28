@@ -77,7 +77,7 @@ class HomePage(QWidget):
             if not enabled:self.future_actions.append(button)
         layout.addLayout(self.header)
         self.metrics=QGridLayout();self.metrics.setSpacing(12);self.metric_cards=[]
-        for key,title,callback in [('sales','VENTAS DEL MES',self.open_month_sales),('expenses','GASTOS DEL MES',self.open_month_expenses),('pending','POR COBRAR',self.pending_requested.emit),('cash','TU DINERO',self.money_requested.emit)]:
+        for key,title,callback in [('sales','VENTAS DEL MES',self.open_month_sales),('expenses','GASTOS DEL MES',self.open_month_expenses),('pending','POR COBRAR',self.pending_requested.emit),('cash','TU DINERO',self.open_cash)]:
             frame=HomeAction();frame.setObjectName('homeMetric');frame.setCursor(Qt.PointingHandCursor);frame.clicked.connect(callback)
             box=QVBoxLayout(frame);box.setContentsMargins(16,14,16,14);box.setSpacing(6)
             caption=label(title);value=label('—','homeMetricValue');detail=label('');change=label('')
@@ -118,6 +118,12 @@ class HomePage(QWidget):
         if not compact:self.middle.setColumnStretch(1,2)
 
     def resizeEvent(self,event):super().resizeEvent(event);self._arrange(self.width()<1000)
+
+    def open_cash(self):
+        if self.snapshot and self.snapshot['money']['missing']:
+            self.accounts_requested.emit()
+        else:
+            self.money_requested.emit()
 
     def open_month_sales(self):
         if self.snapshot:self.sales_period_requested.emit(self.snapshot['start'],self.snapshot['today'])
@@ -172,7 +178,7 @@ class HomePage(QWidget):
         if missing and not configured:self.cash_value.setText('Sin configurar')
         self.cash_detail.setStyleSheet('color:#875500;background:#fff3d6;padding:6px;border-radius:6px;' if missing else '')
         if missing:
-            self.metric_cards[3].setToolTip('Falta configurar el saldo inicial de '+str(missing)+' cuenta(s). Ve a Dinero → Cuentas y haz doble clic en la cuenta. Indica cuánto dinero había al comienzo de la fecha elegida; puede ser cero. Las cuentas pendientes no se incluyen en este saldo.')
+            self.metric_cards[3].setToolTip('Falta configurar el saldo inicial de '+str(missing)+' cuenta(s). Haz clic aquí para abrir Dinero → Cuentas y luego doble clic en la cuenta. Indica cuánto dinero había al comienzo de la fecha elegida; puede ser cero. Las cuentas pendientes no se incluyen en este saldo.')
         self.chart_notice.setText(f"{month}: {data['today'].day} de {monthrange(data['today'].year,data['today'].month)[1]} días");self.chart.set_values(data['months'])
         self.products_count.setText(str(data['products']));self.services_count.setText(str(data['services']))
         self.clear_rows(self.attention_rows)

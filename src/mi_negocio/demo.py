@@ -60,43 +60,55 @@ def seed(path, today=None):
         purchases = PurchasesRepository(c)
         sales = SalesRepository(c)
         expenses = ExpensesRepository(c)
-        category = expenses.categories()[0]['id']
+        categories = {name: expenses.save_category(None, name) for name in
+            ('Arriendo', 'Servicios públicos', 'Conectividad', 'Publicidad', 'Transporte', 'Materiales')}
         methods = settings.list_methods()
         transfer = next(m for m in methods if m.name == 'Transferencia')
         effective = next(m for m in methods if m.name == 'Efectivo')
         customers = ('Ana Torres (demo)', 'Luis Rojas (demo)', 'Academia Horizonte (demo)', 'Diana Ruiz (demo)')
         for month in range(6):
             first = month_start(today, month - 5)
+            restock = (60, 35, 25, 40, 30, 35)[month]
             purchase = purchases.create(PurchaseDraft(first,
                 ('Distribuidora Escolar (demo)' if month % 2 else 'Papeles del Centro (demo)'),
-                f'DEMO-C{month+1}', tuple(PurchaseLineInput(p.id, 50, spec[3]*100)
+                f'DEMO-C{month+1}', tuple(PurchaseLineInput(p.id, restock, spec[3]*100)
                     for p, spec in zip(products[:8], PRODUCTS[:8])), costs_complete=True), request_id=f'demo-purchase-{month}')
             PurchaseReceiptsRepository(c).receive(purchase['id'], first, expected_revision=purchase['revision'])
-            cash.add('purchase_payment', first, sum(p[3]*5000 for p in PRODUCTS[:8]),
+            cash.add('purchase_payment', first, sum(p[3]*restock*100 for p in PRODUCTS[:8]),
                 'Mercancía de papelería (demo)', from_account=bank.id,
                 request_id=f'demo-payment-{month}', purchase_id=purchase['id'], purchase_category='merchandise')
-            for index in range(8 + month):
-                day = min(first + timedelta(days=1 + index), today)
+            for index in range((26, 32, 23, 35, 28, 30)[month]):
+                day = min(first + timedelta(days=1 + index % 26), today)
                 item = index % 8
-                quantity = 2 + month
+                quantity = (5, 6, 4, 7, 5, 6)[month]
                 method, account = (effective, wallet) if index % 2 else (transfer, bank)
                 pending = month == 5 and index in (0, 2)
-                lines = (SaleLineInput(products[item].id, quantity, PRODUCTS[item][2]*100),
-                         SaleLineInput(products[8 + index % 2].id, 10 if index % 2 == 0 else 1, PRODUCTS[8 + index % 2][2]*100))
+                lines = (SaleLineInput(products[item].id, quantity, PRODUCTS[item][2]*100),)
+                # Last month has traceable merchandise margins; earlier months
+                # also demonstrate services whose direct cost is not recorded.
+                if month < 5 and index % 3 == 0:
+                    lines += (SaleLineInput(products[8 + index % 2].id,
+                        10 if index % 2 == 0 else 1, PRODUCTS[8 + index % 2][2]*100),)
                 sales.create(SaleDraft(day, f'DEMO-V{month+1}-{index+1}', lines, method.id, account.id,
                     customer_name=customers[index % 4], customer_email=f'cliente{index % 4}@example.test'),
                     request_id=f'demo-sale-{month}-{index}', expected_method=method,
                     receipt=None if pending else ReceiptInput(day, account.id, 0))
-            for index, (concept, amount) in enumerate((('Internet', 60000), ('Publicidad', 20000 + month*3000))):
+            monthly_expenses = [('Arriendo', 350000, 'Arriendo'),
+                ('Internet', 60000, 'Conectividad'),
+                ('Energía y agua', (78000, 85000, 72000, 98000, 81000, 89000)[month], 'Servicios públicos'),
+                ('Publicidad', (35000, 70000, 20000, 90000, 45000, 35000)[month], 'Publicidad'),
+                ('Transporte de mercancía', (28000, 35000, 22000, 42000, 26000, 32000)[month], 'Transporte'),
+                ('Tinta y materiales de impresión', (55000, 95000, 40000, 115000, 65000, 75000)[month], 'Materiales')]
+            for index, (concept, amount, category_name) in enumerate(monthly_expenses):
                 day = min(first + timedelta(days=3+index), today)
-                unpaid = month == 5 and index == 1
-                expenses.save(ExpenseDraft(concept+' (demo)', amount*100, day, category,
+                unpaid = month == 5 and index in (3, 5)
+                expenses.save(ExpenseDraft(concept+' (demo)', amount*100, day, categories[category_name],
                     paid_on=None if unpaid else day, account_id=None if unpaid else bank.id,
                     due_on=today+timedelta(days=4) if unpaid else None), request_id=f'demo-expense-{month}-{index}')
         QuickEntriesRepository(c).save('expenses', {'concept': 'Bolsas para pedidos (demo)', 'amount': '18000'})
         result = {'business': 'Papel y Punto — DEMOSTRACIÓN', 'as_of': str(today),
                   'products': 8, 'services': 2, 'sales': len(sales.list_sales()), 'purchases': 6,
-                  'pending_sales': 2, 'pending_expenses': 1, 'incomplete_expenses': 1}
+                  'pending_sales': 2, 'pending_expenses': 2, 'expenses': 36, 'incomplete_expenses': 1}
         assert c.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
         assert not c.execute('PRAGMA foreign_key_check').fetchall()
         return result

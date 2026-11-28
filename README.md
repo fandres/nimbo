@@ -11,14 +11,17 @@ Funciona con datos locales, sin depender de un servicio en la nube. Está escrit
 en **Python y Qt / PySide6**, utiliza **SQLite** y su código se distribuye bajo
 licencia **MIT**.
 
-> **0.6.0-beta.2 · Segunda beta.** Está disponible para evaluación. Haz una copia
+> **0.6.0-rc.1 · Primera release candidate.** Está disponible para evaluación. Haz una copia
 > de seguridad antes de actualizar y prueba tus operaciones habituales antes de
 > utilizarla con registros definitivos.
 
-![Inicio de Nimbo: resumen y accesos a vender, comprar, registrar gastos y cobrar](docs/capturas/beta-1/inicio.png)
+![Inicio de Nimbo: resumen y accesos a vender, comprar, registrar gastos y cobrar](docs/capturas/papeleria/inicio.png)
 
-Las capturas de esta página proceden de la beta y utilizan exclusivamente datos
-ficticios. La aplicación comienza sin esos registros.
+Las capturas muestran **Papel y Punto**, una papelería ficticia, con seis meses
+de operaciones en la interfaz de desarrollo RC1. No contienen datos del negocio
+del autor. La aplicación comienza sin estos registros.
+
+[Ver las nueve capturas y la historia de la demostración](docs/capturas/papeleria/README.md).
 
 ## Qué puedes hacer
 
@@ -37,25 +40,28 @@ Las comisiones y los envíos registrados en las ventas se reflejan en Gastos par
 no tener que introducirlos otra vez. Las reglas de costos de compra pueden
 configurarse por subtipo, con excepciones por producto.
 
-## Novedades: 0.6.0-beta.2
+## Novedades: 0.6.0-rc.1
 
-Paquetes locales de evaluación con nuevo logo, informes renovados, IVA de compras
-discriminado y seguimiento de certificados de retención con soportes.
-Consulta las [notas de beta 2](docs/releases/0.6.0-beta.2.md).
-Incluye el nuevo Inicio, ingreso rápido, cobros simplificados y avisos de saldo inicial.
+Contactos de clientes y proveedores, importación/exportación CSV del catálogo,
+personalización del negocio, mejoras de ingreso rápido y acceso directo a los
+saldos iniciales pendientes desde Inicio. Incluye paquetes macOS por arquitectura.
+Consulta las [notas de RC1](docs/releases/0.6.0-rc.1.md) y la
+[guía de demostración de Papel y Punto](docs/demo-papeleria.md).
 
-## Instalar la beta
+## Instalar la RC1
 
 Los paquetes preparados para esta versión son:
 
 | Sistema | Archivo |
 | --- | --- |
-| Debian 13 · Intel/AMD de 64 bits | `Nimbo-0.6.0-beta.2-linux-x86_64.AppImage` |
-| Windows 11 · Intel/AMD de 64 bits | `Nimbo-0.6.0-beta.2-windows-x86_64.zip` |
-| Fuentes y licencias de dependencias | `Nimbo-0.6.0-beta.2-sources.zip` |
+| Debian 13 · Intel/AMD de 64 bits | `Nimbo-0.6.0-rc.1-linux-x86_64.AppImage` |
+| Windows 11 · Intel/AMD de 64 bits | `Nimbo-0.6.0-rc.1-windows-x86_64.zip` |
+| macOS · Apple Silicon | `Nimbo-0.6.0-rc.1-macos-arm64.dmg` |
+| macOS · Intel | `Nimbo-0.6.0-rc.1-macos-x86_64.dmg` |
+| Fuentes y licencias de dependencias | `Nimbo-0.6.0-rc.1-sources.zip` |
 
 Consulta las descargas en [GitHub Releases](https://github.com/fandres/nimbo/releases).
-La segunda beta se publica como **versión preliminar**, con sus archivos SHA256.
+La RC1 se publica como **versión preliminar**, con sus archivos SHA256.
 
 ### Linux
 
@@ -63,14 +69,14 @@ Da permiso de ejecución al AppImage y ábrelo desde el administrador de archivo
 También puedes ejecutarlo desde una terminal:
 
 ```bash
-chmod +x Nimbo-0.6.0-beta.2-linux-x86_64.AppImage
-./Nimbo-0.6.0-beta.2-linux-x86_64.AppImage
+chmod +x Nimbo-0.6.0-rc.1-linux-x86_64.AppImage
+./Nimbo-0.6.0-rc.1-linux-x86_64.AppImage
 ```
 
 Si el sistema no puede montar el AppImage:
 
 ```bash
-./Nimbo-0.6.0-beta.2-linux-x86_64.AppImage --appimage-extract-and-run
+./Nimbo-0.6.0-rc.1-linux-x86_64.AppImage --appimage-extract-and-run
 ```
 
 El paquete se construye en Debian 13. Otras distribuciones Linux necesitan su
@@ -82,8 +88,15 @@ Extrae **todo el ZIP** en una carpeta y abre `Nimbo.exe`. Conserva la carpeta
 `_internal` junto al ejecutable. No necesitas instalar Python.
 
 El ejecutable aún no tiene firma digital. Fue construido con herramientas de
-Windows y probado bajo Wine; la prueba de esta beta en Windows 11 real está
+Windows y probado bajo Wine; la prueba de esta RC1 en Windows 11 real está
 pendiente. Consulta la [guía de comprobación](docs/releases/PRUEBA-WINDOWS11.txt).
+
+### macOS
+
+Elige el DMG de tu arquitectura y arrastra Nimbo a Aplicaciones. La firma es
+ad-hoc: no tiene Developer ID ni notarización de Apple. Gatekeeper puede impedir
+su apertura. No desactives la seguridad global del equipo. Validación manual
+pendiente en equipos reales.
 
 ## Un recorrido por Nimbo
 
@@ -93,7 +106,7 @@ Conserva los códigos que ya usas en tu plataforma de facturación, incluidos lo
 ceros iniciales. Organiza productos por marca y subtipo. El precio recomendado
 sirve de referencia: cada venta conserva su precio real.
 
-![Catálogo de Nimbo con productos de demostración](docs/capturas/beta-1/catalogo.png)
+![Catálogo de Nimbo con productos de demostración](docs/capturas/papeleria/catalogo.png)
 
 ### Entiende tus gastos
 
@@ -101,7 +114,17 @@ El resumen muestra dónde se concentra el gasto, la comparación con un período
 equivalente y los últimos cuatro movimientos. La pestaña Movimientos permite
 consultar el detalle; Préstamos separa el capital de los intereses.
 
-![Resumen de gastos de Nimbo con datos ficticios](docs/capturas/beta-1/gastos.png)
+![Resumen de gastos de Nimbo con datos ficticios](docs/capturas/papeleria/gastos.png)
+
+### Inventario y rentabilidad
+
+Las compras recibidas y las ventas alimentan las existencias. El informe de
+rentabilidad distingue el costo de la mercancía, el margen y los demás gastos.
+La demostración incluye meses de mayor y menor actividad; no presupone ganancias.
+
+![Inventario de la papelería después de seis meses](docs/capturas/papeleria/inventario.png)
+
+![Rentabilidad de noviembre: margen y resultado después de gastos](docs/capturas/papeleria/rentabilidad.png)
 
 El video de demostración se preparará más adelante.
 
@@ -137,8 +160,8 @@ sobre la misma base local.
 
 ## Estado y próximos pasos
 
-Esta beta pasó **541 pruebas automatizadas** en Linux local, Debian 13 aislado y
-Python/Qt de Windows bajo Wine. Los dos paquetes pasaron la prueba de arranque
+La RC1 se valida con **564 pruebas automatizadas** en Linux y macOS, y
+38 pruebas específicas en Python/Qt de Windows bajo Wine. Los paquetes incluyen prueba de arranque
 con una base temporal. Esto no sustituye las pruebas en equipos reales.
 
 La rentabilidad depende de la trazabilidad del costo: las existencias sin costo
@@ -146,7 +169,7 @@ conocido no se consideran gratuitas y los costos incompletos se identifican como
 provisionales. El informe es una herramienta de gestión, no una liquidación fiscal.
 
 Entre los pendientes están la contraseña opcional de acceso, códigos de barras,
-importación/exportación del catálogo y lectura asistida de facturas electrónicas.
+lectura asistida de facturas electrónicas.
 Consulta las [notas de futuras versiones](docs/releases/futuras-versiones.md).
 
 ## Ejecutar desde el código fuente

@@ -24,14 +24,20 @@ Los datos y ajustes se guardan en `build/demo-papeleria/session-…/`;
   colores $12.000, carpeta $3.000, resma $24.000 y pegante $4.000.
 - Dos servicios: impresión blanco y negro $300 y anillado $6.000.
 - Dos proveedores y cuatro clientes ficticios, con correos `example.test`.
-- Seis meses hasta el mes actual, 63 ventas, seis compras recibidas y pagadas.
+- Seis meses hasta el mes actual, 174 ventas, seis compras recibidas y pagadas.
 - Inventario controlado; los servicios no descuentan existencias.
 - Saldo inicial de banco $8.000.000 y caja $500.000. Las compras, los cobros y
   los gastos pagados modifican esos saldos.
-- Doce gastos: once pagados y publicidad de $35.000 por pagar.
+- Treinta y seis gastos: arriendo, internet, energía y agua, publicidad, transporte
+  y materiales. Publicidad ($35.000) y materiales ($75.000) pendientes en el último mes.
 - Dos ventas pendientes de cobro y un gasto incompleto de bolsas por $18.000.
 - Sin IVA, retenciones ni comisiones para mantener sencillo el primer video.
   Las funciones siguen disponibles para pruebas posteriores.
+
+El volumen de ventas sube y baja entre meses. Las compras de reposición también
+varían. El último mes tiene ventas de mercancía con costo FIFO trazable; los meses
+anteriores incluyen servicios sin costo directo registrado, que el informe señala
+como incompletos. Los gastos pueden superar el margen: no se simula éxito constante.
 
 Las fechas se calculan al crear la sesión. Reiníciela antes de grabar en otro mes.
 La impresión se ofrece como servicio; no consume papel automáticamente.
@@ -67,3 +73,10 @@ La impresión se ofrece como servicio; no consume papel automáticamente.
 Pruebas automatizadas: `tests/test_demo.py` comprueba integridad, existencias,
 saldo positivo, pendientes, protección contra sobrescritura, reinicio y fechas
 al comenzar un año. El video todavía debe grabarse; este documento es el guion.
+
+## Capturas reproducibles
+
+Ejecutar `.venv/bin/python packaging/capture_demo.py` genera nueve PNG en
+`docs/capturas/papeleria/`, desde widgets reales de Qt y una base temporal nueva.
+No abre ni lee la base real y no modifica la sesión interactiva de demostración.
+El archivo `datos.json` identifica fecha, volumen y resolución de las capturas.
