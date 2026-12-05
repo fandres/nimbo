@@ -1,3 +1,4 @@
+from .selection import selected_row
 """Formulario de compra: cabecera, mercancía, cargos y resumen agrupado."""
 from .attachments_dialog import attachment_button
 from .completion import enable_unique_tab
@@ -160,6 +161,8 @@ class PurchaseDialog(QDialog):
         close.clicked.connect(self.reject); self.save_button.clicked.connect(self.save)
         self.add_line.clicked.connect(lambda:self.open_line_editor()); self.edit_line.clicked.connect(self.edit_selected)
         self.remove_line.clicked.connect(self.remove_selected); self.lines_table.cellDoubleClicked.connect(self.edit_selected)
+        self.lines_table.itemSelectionChanged.connect(self.update_line_actions)
+        self.update_line_actions()
         self.cost_editor.changed.connect(self.refresh_summary); self.progress_editor.changed.connect(self.refresh_summary)
         self.purchased_on.dateChanged.connect(self.refresh_summary); self.supplier.textChanged.connect(self.refresh_summary)
         self.cancel_purchase.clicked.connect(self.cancel_record); self.history_button.clicked.connect(self.show_history); self.reload_button.clicked.connect(self.reload)
@@ -309,6 +312,12 @@ class PurchaseDialog(QDialog):
                     format_cop(line_base_cop(line))]
             for j,text in enumerate(values):
                 item=QTableWidgetItem(text); item.setToolTip(text); self.lines_table.setItem(i,j,item)
+        self.update_line_actions()
+
+    def update_line_actions(self):
+        selected=0<=selected_row(self.lines_table)<len(self.lines)
+        self.edit_line.setEnabled(selected)
+        self.remove_line.setEnabled(selected and not getattr(self,'record',{}).get('receipt'))
 
     def open_line_editor(self,index=None):
         if self.line_dialog and self.line_dialog.isVisible(): self.line_dialog.raise_(); return self.line_dialog
@@ -354,11 +363,11 @@ class PurchaseDialog(QDialog):
         dialog.accepted.connect(applied);dialog.show()
 
     def edit_selected(self,*args):
-        index=self.lines_table.currentRow()
+        index=selected_row(self.lines_table)
         if 0<=index<len(self.lines): self.open_line_editor(index)
 
     def remove_selected(self):
-        index=self.lines_table.currentRow()
+        index=selected_row(self.lines_table)
         if 0<=index<len(self.lines): self.lines.pop(index); self.refresh_lines()
 
     def _set_concepts(self,definitions,states,complete):
@@ -433,7 +442,7 @@ class PurchaseDialog(QDialog):
         for widget in (self.header,self.products_panel,self.costs_panel,self.costs_state): widget.setEnabled(not cancelled)
         self.save_button.setVisible(not cancelled); self.cancel_purchase.setVisible(not cancelled)
         received=bool(row['receipt'])
-        self.add_line.setEnabled(not received);self.remove_line.setEnabled(not received)
+        self.add_line.setEnabled(not received);self.update_line_actions()
         self.reverse_receipt_button.setVisible(received and not cancelled)
         self.cancel_purchase.setEnabled(not received)
         if received:self.status_hint.setText(self.status_hint.text()+' · Recibido: '+row['receipt']['received_on'])

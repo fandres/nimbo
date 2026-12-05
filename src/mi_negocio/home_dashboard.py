@@ -8,6 +8,7 @@ from .expenses_repository import ExpensesRepository
 from .money_repository import MoneyRepository
 from .credit_cards import CreditCardsRepository
 from .storage import operation
+from .inventory_repository import InventoryRepository
 
 
 def month_start(today,offset=0):
@@ -31,7 +32,7 @@ def home_snapshot(catalog,sales,today=None):
         rows=sales.list_sales(SalesFilter(end=today)) if sales else []
         current=[r for r in rows if r['sold_on']>=str(start)]
         previous=[r for r in rows if str(prior_start)<=r['sold_on']<=str(prior_end)]
-        pending=sorted((r for r in rows if not r['received']),key=lambda r:(r['sold_on'],r['id']))
+        pending=sorted((r for r in rows if r['pending_cents']>0),key=lambda r:(r['sold_on'],r['id']))
         expenses=ExpensesRepository(catalog.connection)
         expense_rows=expenses.list_movements(ExpenseFilter(start,today))
         previous_expenses=expenses.list_movements(ExpenseFilter(prior_start,prior_end))
@@ -45,7 +46,7 @@ def home_snapshot(catalog,sales,today=None):
         return dict(today=today,start=start,previous_start=prior_start,previous_end=prior_end,
             sales_total=sum(r['total_cents'] for r in current),sales_count=len(current),sales_previous=sum(r['total_cents'] for r in previous),
             expenses_total=sum(r['amount_cents'] for r in expense_rows),expenses_previous=sum(r['amount_cents'] for r in previous_expenses),expenses_estimated=any(r['estimated'] for r in expense_rows+previous_expenses),
-            pending_total=sum(r['total_cents'] for r in pending),pending=pending,unpaid=unpaid,
+            pending_total=sum(r['pending_cents'] for r in pending),pending=pending,unpaid=unpaid,
             unpaid_total=sum(r['amount_cents'] for r in unpaid),next_due=min((r['due_on'] for r in unpaid if r['due_on']),default=None),
             money=money,months=months,recent=rows[:3],products=sum(p.kind=='product' for p in products),services=sum(p.kind=='service' for p in products),
-            reminders=CreditCardsRepository(catalog.connection).reminders())
+            low_stock=InventoryRepository(catalog.connection).low_stock(),reminders=CreditCardsRepository(catalog.connection).reminders())

@@ -32,9 +32,14 @@ class SaleDetailDialog(QDialog):
         self.cancelled_notice=note('', 'error')
         root.addWidget(self.cancelled_notice);self.cancelled_notice.hide()
         customer=QFrame();customer.setObjectName('saleSection');customer_box=QVBoxLayout(customer)
-        customer_box.addWidget(note('Cliente','cardTitle'))
+        customer_heading=note('Cliente','cardTitle')
         self.customer_info=note(f'{self.sale["customer_name"] or "Sin registrar"}\nCédula / NIT: {self.sale["customer_identification"] or "Sin registrar"} · Correo: {self.sale["customer_email"] or "Sin registrar"}')
         customer_box.addWidget(self.customer_info);root.addWidget(customer)
+        return_actions=QHBoxLayout();return_actions.addWidget(customer_heading,1)
+        self.return_button=QPushButton('Registrar devolución');return_actions.addWidget(self.return_button)
+        self.return_history=QPushButton('Ver devoluciones / reembolsos');return_actions.addWidget(self.return_history)
+        self.return_balance=note('');customer_box.addWidget(self.return_balance);self.return_balance.hide();customer_box.insertLayout(0,return_actions)
+        self.return_button.clicked.connect(self.register_return);self.return_history.clicked.connect(self.show_returns)
         self.scroll=QScrollArea();self.scroll.setWidgetResizable(True)
         body=QWidget();body.setObjectName('saleBody');self.scroll.setWidget(body);root.addWidget(self.scroll,1)
         self.grid=QGridLayout(body);self.grid.setContentsMargins(0,0,0,0);self.grid.setSpacing(12)
@@ -105,6 +110,29 @@ class SaleDetailDialog(QDialog):
         self.payment_method.currentIndexChanged.connect(self.payment_method_changed)
         self.load_saved_state();self.arrange_sections()
 
+    def show_returns(self):
+        from .customer_returns import ReturnsDialog
+        from ..customer_returns import CustomerReturnsRepository
+        dialog=ReturnsDialog(CustomerReturnsRepository(self.sales.connection),self,sale_id=self.sale_id)
+        def refreshed():
+            self.sale=self.sales.get(self.sale_id);self.load_saved_state();self.saved.emit(self.sale_id)
+        dialog.changed.connect(refreshed);dialog.exec()
+
+    def register_return(self):
+        from .customer_returns import ReturnDialog
+        from ..customer_returns import CustomerReturnsRepository
+        repo=CustomerReturnsRepository(self.sales.connection)
+        try:
+            if not self.sales.connection.execute('SELECT 1 FROM sale_return_policies WHERE sale_id=?',(self.sale_id,)).fetchone():
+                policy=repo.policy()
+                if QMessageBox.question(self,'Condiciones para venta anterior',f"Esta venta no tiene condiciones guardadas. ¿Aplicar la política actual: {policy['days']} días desde la venta y {policy['percent']} % de reembolso?",QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
+                repo.adopt_policy(self.sale_id)
+            dialog=ReturnDialog(repo,self.sale_id,self)
+            if dialog.exec():
+                self.sale=self.sales.get(self.sale_id);self.pending_lines=None;self.load_saved_state();self.saved.emit(self.sale_id)
+                self.show_returns()
+        except StorageError as exc:self.error.setText(str(exc));self.error.show()
+
     def payment_method_changed(self):
         try:
             self.commission.setText(cents_text(self.preview_sale()['commission_cents']))
@@ -143,8 +171,23 @@ class SaleDetailDialog(QDialog):
         self.delete_button.setVisible(permissions['delete'])
         if cancelled:
             self.cancelled_notice.setText("ANULADA · Excluida de los totales. Motivo: "+(self.sale["cancellation_reason"] or "Sin especificar"))
-        if cancelled or not permissions['edit']:
+        has_returns=bool(self.sales.connection.execute('SELECT 1 FROM customer_returns WHERE sale_id=?',(self.sale_id,)).fetchone())
+        self.has_returns=has_returns
+        self.return_button.setEnabled(not cancelled)
+        self.return_history.setEnabled(has_returns)
+        self.return_balance.setVisible(has_returns)
+        self.return_balance.setText(f"Ajuste por devoluciones: {format_cop(self.sale.get('return_credit_cents',0))} · Total neto: {format_cop(self.sale.get('net_total_cents',self.sale['total_cents']))} · Por recuperar: {format_cop(self.sale.get('recovery_pending_cents',0))}" if has_returns else '')
+        if has_returns:
+            self.save.setEnabled(False);self.cancel_button.setEnabled(False);self.delete_button.setEnabled(False);self.edit_products.setEnabled(False);self.payment_method.setEnabled(False)
+            self.cancelled_notice.setText('Venta con devoluciones: conserva sus datos originales. Para cobrar el saldo restante, usa Confirmar cobro desde Ventas.');self.cancelled_notice.show()
+        if cancelled or has_returns or not permissions['edit']:
             for widget in (self.customer_alias,self.customer_phone,self.customer_email,self.invoice,self.withholding,self.tracking,self.received,self.receipt_date,self.account,self.commission,self.shipping_paid,self.shipping_date,self.shipping_method,self.shipping_account):widget.setEnabled(False)
+
+        if has_returns and not cancelled and permissions['edit']:
+            can_pay=not self.sale['shipping_payment'] and self.sale['shipping_cost_cents']>0 and self.sale['shipping_enabled']
+            self.shipping_paid.setEnabled(can_pay)
+            for widget in (self.shipping_date,self.shipping_method,self.shipping_account):widget.setEnabled(can_pay and self.shipping_paid.isChecked())
+            self.save.setText('Guardar pago del envío');self.save.setEnabled(can_pay and self.shipping_paid.isChecked())
 
     def edit_lines(self):
         from .sale_lines_dialog import SaleLinesDialog
@@ -216,6 +259,8 @@ class SaleDetailDialog(QDialog):
         self.shipping_date.setEnabled(enabled and not p)
         for w in (self.shipping_account,self.shipping_method):w.setEnabled(enabled)
         self.shipping_status.setText('Sin costo de envío.' if not self.sale['shipping_cost_cents'] else ('Cuenta por completar; es opcional.' if enabled and self.shipping_account.currentData() is None else ('Pago registrado.' if p else ('Se registrará al guardar.' if enabled else 'Pendiente de pago. Puedes registrarlo después.'))))
+        if getattr(self,'has_returns',False):
+            self.save.setEnabled(bool(self.shipping_paid.isChecked() and not self.sale['shipping_payment'] and self.sales.permissions()['edit']))
         self.update_summary()
 
     def update_summary(self):
@@ -224,6 +269,10 @@ class SaleDetailDialog(QDialog):
             commission=money(self.commission.text()) if self.received.isChecked() else sale['commission_cents']
             if commission>sale['total_cents']:raise ValidationError({'comision':'La comisión supera el total.'})
             self.summary.update_amounts(sale['subtotal_cents'],sale['total_cents'],commission,sale['shipping_cost_cents'],self.received.isChecked(),self.withholding.isChecked(),withholding_deducted=bool(sale['withholding_deducted']),vat_enabled=bool(sale['vat_enabled']),vat_cents=sale['vat_cents'],base_cents=sale['base_cents'])
+            if getattr(self,'has_returns',False) or sale.get('return_credit_cents'):
+                self.summary.details[2].setText(f"Depósito {'recibido' if sale['received'] else 'estimado'}: {format_cop(sale['deposit_cents'])}\nLas devoluciones y reembolsos se consultan en su historial.")
+                self.summary.values[2].setText(format_cop(sale['net_after_shipping_cents']))
+                self.summary.information.setText(f"Retención del cobro: {format_cop(sale['collection_withholding_cents'])}. La devolución no revierte automáticamente retenciones ni comisiones.")
         except ValidationError as e:self.summary.setText(error_text(e))
 
     def arrange_sections(self):
@@ -242,6 +291,14 @@ class SaleDetailDialog(QDialog):
         self.email_caption.setText('Correo del cliente *' if needed else 'Correo del cliente · opcional')
 
     def persist(self):
+        if getattr(self,'has_returns',False):
+            if not self.save.isEnabled():return
+            try:
+                self.sales._require_permission('edit')
+                self.sale=self.sales.pay_shipping(self.sale_id,ShippingPaymentInput(self.shipping_date.date().toPython(),self.shipping_account.currentData(),self.shipping_method.currentData()))
+                self.saved.emit(self.sale_id);self.accept()
+            except StorageError as exc:self.error.setText(str(exc));self.error.show()
+            return
         try:preview=self.preview_sale()
         except ValidationError as error:
             self.error.setText(error_text(error));self.error.show();return

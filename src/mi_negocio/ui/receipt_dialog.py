@@ -33,14 +33,14 @@ class ReceiptDialog(QDialog):
     def __init__(self,sale_id,settings,sales,parent=None):
         super().__init__(parent);self.sales=sales;self.sale=sales.get(sale_id)
         if not sales.permissions()['edit']:raise StorageError('Esta acción está deshabilitada en Configuración → Ventas.')
-        if self.sale['cancelled_at'] or self.sale['received']:raise StorageError('La venta ya está cobrada o anulada. Actualiza el listado.')
+        if self.sale['cancelled_at'] or self.sale['received'] or self.sale.get('settled_by_return'):raise StorageError('La venta ya está cobrada o anulada. Actualiza el listado.')
         self.setWindowTitle(f'Confirmar cobro · Venta #{sale_id} — Nimbo');self.setModal(True);self.setStyleSheet(STYLE);self.resize(520,390)
         root=QVBoxLayout(self);root.setContentsMargins(20,18,20,18)
         root.addWidget(note('Confirmar cobro','heading'))
-        root.addWidget(note(f"Venta #{sale_id} · {self.sale['customer_name']}\nTotal al cliente: {format_cop(self.sale['total_cents'])}"))
+        root.addWidget(note(f"Venta #{sale_id} · {self.sale['customer_name']}\nTotal al cliente: {format_cop(self.sale['pending_cents'])}"))
         self.receipt_date=date_edit();self.receipt_date.setMinimumDate(QDate.fromString(self.sale['sold_on'],'yyyy-MM-dd'))
         self.account=account_combo(settings,self.sale['destination_account_id'])
-        self.method=PaymentMethodCombo(settings,self.sale);self.method.setEnabled(sales.permissions()['edit'])
+        self.method=PaymentMethodCombo(settings,self.sale);self.method.setEnabled(sales.permissions()['edit'] and not self.sale['return_credit_cents'])
         form=QFormLayout();form.addRow('Día del pago',self.receipt_date);form.addRow('Cuenta que recibió',self.account);form.addRow('Forma de pago',self.method);root.addLayout(form)
         self.adjust=QCheckBox('Ajustar comisión');root.addWidget(self.adjust)
         self.commission=amount(self.sale['commission_cents']);self.commission.setAccessibleName('Comisión · COP');self.commission.hide();root.addWidget(self.commission)
@@ -60,7 +60,7 @@ class ReceiptDialog(QDialog):
             self.error.setText(error_text(exc));self.error.show();self.confirm.setEnabled(False)
     def update_summary(self):
         try:
-            fee=money(self.commission.text());retained=deducted(self.sale);net=self.sale['total_cents']-fee-retained
+            fee=money(self.commission.text());retained=deducted(dict(self.sale,total_cents=self.sale['pending_cents']));net=self.sale['pending_cents']-fee-retained
             self.summary.setText(f'Comisión: {format_cop(fee)}\nRetención: {format_cop(retained)}\nIngreso a la cuenta: {format_cop(net)}')
         except ValidationError:self.summary.setText('Revisa el importe de la comisión.')
     def persist(self):

@@ -1,5 +1,37 @@
 # Nimbo · mejoras para futuras versiones
 
+## Devoluciones a proveedores
+
+Decisión del usuario: 4 de diciembre de 2026. **Aplazadas para versiones futuras;
+no desarrollar en la etapa actual, sin versión asignada.**
+
+- Vincular la devolución con la compra original y registrar productos,
+  cantidades, fecha y motivo, conservando el historial.
+- Al retomarlo, definir la salida del inventario y su valoración, la reducción
+  del saldo por pagar o el dinero pendiente de recibir del proveedor.
+- Registrar el reintegro real de dinero por separado y reflejar los efectos
+  en los informes, sin asumir pagos automáticos.
+- Concretar estas reglas antes de implementar. Las devoluciones de clientes
+  existentes son un proceso distinto y conservan su funcionamiento.
+
+## Copia periódica de compras y ventas en PDF
+
+Solicitud del usuario: 4 de diciembre de 2026. **Pendiente para desarrollo futuro;
+no implementar ahora. Desactivada de forma predeterminada.**
+
+- Permitir activar desde Configuración la generación periódica de un informe
+  en PDF con compras y ventas, como copia legible de las operaciones.
+- El usuario podrá elegir el período que abarca cada informe: por ejemplo,
+  último mes, últimos 15 días o un intervalo configurable.
+- Configurar por separado cada cuánto se genera la copia. La frecuencia de
+  generación y el período incluido son dos ajustes distintos.
+- Complementar el respaldo existente: el PDF permite consultar los datos,
+  pero no sustituye la copia de seguridad que permite restaurar el negocio.
+- Al diseñarlo, concretar el destino de los archivos, su identificación por
+  período, la conservación de copias y qué sucede cuando Nimbo está cerrado
+  en el momento programado. Aclarar también mes calendario frente a últimos
+  30 días; estas decisiones quedan pendientes, no se asumen implementadas.
+
 ## Perfiles para varios emprendimientos
 
 Solicitud del usuario: 22 de noviembre de 2026. **Desarrollo futuro, sin versión asignada.**

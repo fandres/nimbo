@@ -87,7 +87,7 @@ def test_nimbo_name_preserves_storage_identity(qapp,tmp_path,monkeypatch):
     app.configure_identity(qapp)
     assert qapp.applicationDisplayName()=='Nimbo'
     assert not qapp.windowIcon().pixmap(32,32).isNull()
-    assert qapp.applicationVersion()=='0.6.0rc1'
+    assert qapp.applicationVersion()=='0.7.0rc2'
     root = Path(os.environ['APPDATA']) if sys.platform == 'win32' else Path.home()/'Library'/'Application Support' if sys.platform=='darwin' else tmp_path
     assert app.data_directory() == root / 'Fandres' / 'MiNegocio'
 

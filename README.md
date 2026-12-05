@@ -11,7 +11,7 @@ Funciona con datos locales, sin depender de un servicio en la nube. Está escrit
 en **Python y Qt / PySide6**, utiliza **SQLite** y su código se distribuye bajo
 licencia **MIT**.
 
-> **0.6.0-rc.1 · Primera release candidate.** Está disponible para evaluación. Haz una copia
+> **0.7.0-rc.2 · Segunda release candidate.** Está disponible para evaluación. Haz una copia
 > de seguridad antes de actualizar y prueba tus operaciones habituales antes de
 > utilizarla con registros definitivos.
 
@@ -40,28 +40,29 @@ Las comisiones y los envíos registrados en las ventas se reflejan en Gastos par
 no tener que introducirlos otra vez. Las reglas de costos de compra pueden
 configurarse por subtipo, con excepciones por producto.
 
-## Novedades: 0.6.0-rc.1
+## Novedades: 0.7.0-rc.2
 
-Contactos de clientes y proveedores, importación/exportación CSV del catálogo,
-personalización del negocio, mejoras de ingreso rápido y acceso directo a los
-saldos iniciales pendientes desde Inicio. Incluye paquetes macOS por arquitectura.
-Consulta las [notas de RC1](docs/releases/0.6.0-rc.1.md) y la
-[guía de demostración de Papel y Punto](docs/demo-papeleria.md).
+Alertas de inventario mínimo con acceso desde Inicio, salidas por consumo/uso
+personal/daño/pérdida y devoluciones de clientes con reembolsos, anulaciones y
+recuperaciones de dinero. Incluye mejoras de selección y correcciones de redondeo.
+Consulta todas las [novedades y correcciones de RC2](docs/releases/0.7.0-rc.2.md),
+la [guía de devoluciones](docs/devoluciones-clientes.md) y la
+[demostración de Papel y Punto](docs/demo-papeleria.md).
 
-## Instalar la RC1
+## Instalar la RC2
 
 Los paquetes preparados para esta versión son:
 
 | Sistema | Archivo |
 | --- | --- |
-| Debian 13 · Intel/AMD de 64 bits | `Nimbo-0.6.0-rc.1-linux-x86_64.AppImage` |
-| Windows 11 · Intel/AMD de 64 bits | `Nimbo-0.6.0-rc.1-windows-x86_64.zip` |
-| macOS · Apple Silicon | `Nimbo-0.6.0-rc.1-macos-arm64.dmg` |
-| macOS · Intel | `Nimbo-0.6.0-rc.1-macos-x86_64.dmg` |
-| Fuentes y licencias de dependencias | `Nimbo-0.6.0-rc.1-sources.zip` |
+| Debian 13 · Intel/AMD de 64 bits | `Nimbo-0.7.0-rc.2-linux-x86_64.AppImage` |
+| Windows 11 · Intel/AMD de 64 bits | `Nimbo-0.7.0-rc.2-windows-x86_64.zip` |
+| macOS · Apple Silicon | `Nimbo-0.7.0-rc.2-macos-arm64.dmg` |
+| macOS · Intel | `Nimbo-0.7.0-rc.2-macos-x86_64.dmg` |
+| Fuentes y licencias de dependencias | `Nimbo-0.7.0-rc.2-sources.zip` |
 
 Consulta las descargas en [GitHub Releases](https://github.com/fandres/nimbo/releases).
-La RC1 se publica como **versión preliminar**, con sus archivos SHA256.
+La RC2 se publica como **versión preliminar**, con sus archivos SHA256.
 
 ### Linux
 
@@ -69,14 +70,14 @@ Da permiso de ejecución al AppImage y ábrelo desde el administrador de archivo
 También puedes ejecutarlo desde una terminal:
 
 ```bash
-chmod +x Nimbo-0.6.0-rc.1-linux-x86_64.AppImage
-./Nimbo-0.6.0-rc.1-linux-x86_64.AppImage
+chmod +x Nimbo-0.7.0-rc.2-linux-x86_64.AppImage
+./Nimbo-0.7.0-rc.2-linux-x86_64.AppImage
 ```
 
 Si el sistema no puede montar el AppImage:
 
 ```bash
-./Nimbo-0.6.0-rc.1-linux-x86_64.AppImage --appimage-extract-and-run
+./Nimbo-0.7.0-rc.2-linux-x86_64.AppImage --appimage-extract-and-run
 ```
 
 El paquete se construye en Debian 13. Otras distribuciones Linux necesitan su

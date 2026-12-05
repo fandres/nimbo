@@ -1,3 +1,4 @@
+from .style import DISABLED_BUTTON_STYLE
 """Compact sales overview, sharing the list's active filters."""
 from datetime import date
 from PySide6.QtCore import Qt,Signal
@@ -13,7 +14,7 @@ def card(title,action=False):
     frame=QPushButton() if action else QFrame();
     if action:
         frame.setAutoDefault(False);frame.setCursor(Qt.PointingHandCursor)
-        frame.setStyleSheet('QPushButton { background: white; border: 1px solid #e3e8f0; border-radius: 12px; padding: 0; } QPushButton:hover { background: #f0f4ff; border-color: #a8b9ee; } QPushButton:focus { border: 2px solid #315bea; }')
+        frame.setStyleSheet('QPushButton { background: white; border: 1px solid #e3e8f0; border-radius: 12px; padding: 0; } QPushButton:hover { background: #f0f4ff; border-color: #a8b9ee; } QPushButton:focus { border: 2px solid #315bea; }' + DISABLED_BUTTON_STYLE)
     frame.setObjectName('saleSection')
     box=QVBoxLayout(frame);box.setContentsMargins(14,10,14,10);box.setSpacing(6)
     if title:
@@ -91,7 +92,7 @@ class SalesDashboard(QScrollArea):
         self.hints['total'].setStyleSheet('font-size: 11px; color: '+('#137844' if percent is not None and percent>=0 else '#975d00' if percent is not None else '#657895')+';')
         self.hints['count'].setText('Operaciones vigentes');self.hints['average'].setText('Por venta · incluye envío cobrado');self.hints['pending'].setText(f"{summary['pending_count']} ventas pendientes")
         self.collection_bar.set_values(summary['received'],summary['pending'])
-        self.collection_text.setText('Recibido: '+format_cop(summary['received'])+'\nPor cobrar: '+format_cop(summary['pending']))
+        self.collection_text.setText(('Cobro neto ajustado: ' if summary['received']<0 else 'Recibido: ')+format_cop(summary['received'])+'\nPor cobrar: '+format_cop(summary['pending']))
         for key,label in self.cost_values.items():label.setText(format_cop(summary[key]))
         self.cost_hint.setText((f"Incluye comisión estimada de {summary['estimated_count']} ventas pendientes. " if summary['estimated_count'] else '')+'No incluye el costo de las máquinas; no es utilidad.')
         self.refresh_chart();self.refresh_ranking()

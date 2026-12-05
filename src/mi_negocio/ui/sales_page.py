@@ -1,3 +1,5 @@
+from .selection import selected_row
+from .style import DISABLED_BUTTON_STYLE
 """Listado filtrable de ventas y acceso a sus cobros."""
 from .attachments_dialog import attachment_button, with_attachment
 from PySide6.QtCore import Signal,Qt,QDate
@@ -34,6 +36,7 @@ class SalesPage(QWidget):
         root=QVBoxLayout(self);root.setContentsMargins(24,18,24,18)
         header=QHBoxLayout();header.addWidget(note('Ventas','heading'))
         header.addWidget(note('Registra tus ventas y confirma el dinero cuando llegue.'),1)
+        returns=QPushButton('Devoluciones');header.addWidget(returns);returns.clicked.connect(self.open_returns)
         self.quick=quick_button();header.addWidget(self.quick);self.quick.clicked.connect(lambda:self.open_quick())
         new=QPushButton('+ Nueva venta');new.setObjectName('primary');header.addWidget(new);root.addLayout(header)
         self.tabs=QTabBar();self.tabs.addTab('Resumen');self.tabs.addTab('Movimientos');self.tabs.setExpanding(False)
@@ -101,9 +104,17 @@ class SalesPage(QWidget):
         self.quick_pending=PendingEntries(sales.connection,'sales');movement_box.addWidget(self.quick_pending);self.quick_pending.open_requested.connect(self.open_quick)
         self.error=note('','error');self.error.hide();root.addWidget(self.error);root.addWidget(self.pages,1);self.count=note('');movement_box.addWidget(self.count);detail=QPushButton('Ver detalle / Cobrar');movement_box.addWidget(detail)
         new.clicked.connect(self.open_new_sale);detail.clicked.connect(self.open_detail);self.table.cellDoubleClicked.connect(self.open_detail)
+        self.detail_button=detail;detail.setEnabled(False)
+        self.table.itemSelectionChanged.connect(lambda:detail.setEnabled(selected_row(self.table)>=0))
         for signal in (self.vat_filter.currentIndexChanged,self.validity.currentIndexChanged,self.search.textChanged,self.withholding.currentIndexChanged,self.state.currentIndexChanged,self.account.currentIndexChanged,self.use_dates.toggled,self.start.dateChanged,self.end.dateChanged):signal.connect(self.refresh_sales)
         self.new_shortcut=QShortcut(QKeySequence('Ctrl+N'),self);self.new_shortcut.setContext(Qt.WindowShortcut);self.new_shortcut.setEnabled(False);self.new_shortcut.activated.connect(self.open_new_sale)
         self.refresh_accounts();self.refresh_sales()
+
+    def open_returns(self):
+        from .customer_returns import ReturnsDialog
+        from ..customer_returns import CustomerReturnsRepository
+        dialog=ReturnsDialog(CustomerReturnsRepository(self.sales.connection),self)
+        dialog.changed.connect(self.changed);dialog.exec()
 
     def current_month(self):
         today=date.today()
@@ -178,8 +189,10 @@ class SalesPage(QWidget):
             self.dashboard.update_data(summarize_sales(self.rows,lines,previous),self.rows,previous,(start,min(end,date.today()) if end else None,prior_dates))
             active=[row for row in self.rows if not row['cancelled_at']]
             self.total_amount.setText(format_cop(sum(row['total_cents'] for row in active)))
-            self.received_amount.setText(format_cop(sum(row['total_cents'] for row in active if row['received'])))
-            self.pending_amount.setText(format_cop(sum(row['total_cents'] for row in active if not row['received'])))
+            received=sum(row['received_cents'] for row in active)
+            self.received_amount.setText(('Neto: ' if received<0 else '')+format_cop(received))
+            self.received_amount.setToolTip('Cobro neto ajustado por devoluciones y dinero por recuperar. Puede ser negativo si los ajustes superan lo cobrado. Consulta los movimientos efectivos en Dinero.')
+            self.pending_amount.setText(format_cop(sum(row['pending_cents'] for row in active)))
             self._refresh_filter_labels()
             if end and end>date.today():self.summary_caption.setText(self.summary_caption.text()+f' Datos hasta {date.today():%d/%m/%Y}.')
             if prior_dates:self.summary_caption.setText(self.summary_caption.text()+f' Comparación: {prior_dates[0]:%d/%m/%Y} – {prior_dates[1]:%d/%m/%Y}.')
@@ -187,18 +200,18 @@ class SalesPage(QWidget):
             for line in lines:descriptions.setdefault(line['sale_id'],[]).append(line['name'])
             self.table.setRowCount(len(self.rows))
             for i,s in enumerate(self.rows):
-                for j,value in enumerate([s['sold_on'],s['customer_name'] or '—',s['invoice_ref'] or '—',format_cop(s['total_cents']),s['method_name'],s['account_name'],'Anulada' if s['cancelled_at'] else ('Recibido' if s['received'] else 'Pendiente')]):self.table.setItem(i,j,QTableWidgetItem(value))
+                for j,value in enumerate([s['sold_on'],s['customer_name'] or '—',s['invoice_ref'] or '—',format_cop(s['total_cents']),s['method_name'],s['account_name'],'Anulada' if s['cancelled_at'] else ('Por recuperar' if s.get('recovery_pending_cents') else 'Saldada por devolución' if s.get('settled_by_return') else 'Recibido' if s['received'] else 'Pendiente')]):self.table.setItem(i,j,QTableWidgetItem(value))
                 names=descriptions.get(s['id'],[])
                 if names:
                     self.table.item(i,1).setText((s['customer_name'] or '—')+'\n'+names[0]+(f' +{len(names)-1}' if len(names)>1 else ''))
                     self.table.item(i,1).setToolTip('\n'.join(names))
-                action=QPushButton('Confirmar cobro' if not s['received'] and not s['cancelled_at'] else 'Ver detalle')
+                action=QPushButton('Recuperar dinero' if s.get('recovery_pending_cents') else 'Confirmar cobro' if not s['received'] and not s['cancelled_at'] and not s.get('settled_by_return') else 'Ver detalle')
                 action.setStyleSheet('font-size: 12px; padding: 7px 10px;')
                 action.setSizePolicy(QSizePolicy.Minimum,QSizePolicy.Fixed)
                 action.setCursor(Qt.PointingHandCursor)
                 action.setToolTip(action.text())
-                if not s['received'] and not s['cancelled_at']:action.setObjectName('primary')
-                action.clicked.connect(lambda checked=False,key=s['id'],collect=not s['received'] and not s['cancelled_at']:self.open_sale_detail(key,collect))
+                if s['pending_cents']>0 and not s['cancelled_at']:action.setObjectName('primary')
+                action.clicked.connect(lambda checked=False,key=s['id'],collect=s['pending_cents']>0 and not s['cancelled_at']:self.open_sale_detail(key,collect))
                 actions=with_attachment(action,self.sales.connection,'sale',s['id'])
                 actions.layout().setContentsMargins(4,0,4,0)
                 actions.layout().setAlignment(Qt.AlignVCenter)
@@ -207,14 +220,14 @@ class SalesPage(QWidget):
                 # Qt removes the cell's horizontal padding from the widget area.
                 self.table.setColumnWidth(7,max(self.table.columnWidth(7),actions.sizeHint().width()+24))
                 status_item=self.table.item(i,6)
-                status_item.setForeground(QColor('#758198' if s['cancelled_at'] else '#137844' if s['received'] else '#975d00'))
+                status_item.setForeground(QColor('#758198' if s['cancelled_at'] else '#137844' if s['received'] and not s['pending_cents'] else '#975d00'))
                 badge=note(status_item.text());badge.setAlignment(Qt.AlignCenter);badge.setWordWrap(False)
-                badge.setStyleSheet('font-size: 12px; border-radius: 10px; padding: 4px 6px; color: '+('#758198' if s['cancelled_at'] else '#137844' if s['received'] else '#975d00')+'; background: '+('#edf0f6' if s['cancelled_at'] else '#ddf5e8' if s['received'] else '#fff0cd')+';')
+                badge.setStyleSheet('font-size: 12px; border-radius: 10px; padding: 4px 6px; color: '+('#758198' if s['cancelled_at'] else '#137844' if s['received'] and not s['pending_cents'] else '#975d00')+'; background: '+('#edf0f6' if s['cancelled_at'] else '#ddf5e8' if s['received'] and not s['pending_cents'] else '#fff0cd')+';')
                 holder=QWidget();layout=QHBoxLayout(holder);layout.setContentsMargins(4,0,4,0);layout.addWidget(badge,0,Qt.AlignVCenter)
                 holder.setAttribute(Qt.WA_TransparentForMouseEvents);self.table.setCellWidget(i,6,holder)
                 # Include the action cell so the warning spans the whole row.
                 self.table.setItem(i,7,QTableWidgetItem(''))
-                if not s['received'] and not s['cancelled_at']:
+                if s['pending_cents']>0 and not s['cancelled_at']:
                     for column in range(self.table.columnCount()):
                         self.table.item(i,column).setBackground(QColor('#fff3df'))
                     for widget in (actions,holder):
@@ -274,7 +287,7 @@ class SalesPage(QWidget):
         if self.min_total.text().strip() or self.max_total.text().strip():selections.append(('Total: '+(self.min_total.text() or '0')+' – '+(self.max_total.text() or 'sin máximo'),self._clear_amounts))
         for text,clear in selections:
             button=QPushButton(text+' ×');button.setToolTip('Quitar filtro: '+text)
-            button.setStyleSheet('QPushButton { background: #e5ecff; color: #284bb5; border: 0; border-radius: 12px; padding: 5px 10px; }')
+            button.setStyleSheet('QPushButton { background: #e5ecff; color: #284bb5; border: 0; border-radius: 12px; padding: 5px 10px; }' + DISABLED_BUTTON_STYLE)
             button.clicked.connect(clear);self.chips.addWidget(button);self.chip_buttons.append(button)
         self.chips.addStretch()
 
@@ -294,13 +307,18 @@ class SalesPage(QWidget):
 
     def open_detail(self,*args):
         if self.dialog and self.dialog.isVisible():self.dialog.raise_();return
-        row=self.table.currentRow()
+        row=selected_row(self.table)
         if not 0<=row<len(self.rows):return
         self.open_sale_detail(self.rows[row]['id'])
 
     def open_sale_detail(self,key,collect=False):
         if self.dialog and self.dialog.isVisible():self.dialog.raise_();return
         try:
+            if collect and self.sales.get(key)['recovery_pending_cents']:
+                from .customer_returns import ReturnsDialog
+                from ..customer_returns import CustomerReturnsRepository
+                self.dialog=ReturnsDialog(CustomerReturnsRepository(self.sales.connection),self.window(),sale_id=key)
+                self.dialog.changed.connect(self.changed);self.dialog.show();return
             if collect:
                 from .receipt_dialog import ReceiptDialog
                 self.dialog=ReceiptDialog(key,self.settings,self.sales,self.window())

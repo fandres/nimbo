@@ -89,6 +89,7 @@ def main():
         environment = dict(os.environ, QT_QPA_PLATFORM='offscreen')
         run([executable, '--smoke-test'], env=environment, timeout=30)
         shutil.copy2(ROOT / 'docs/releases/LEEME-rc.txt', bundle)
+        shutil.copy2(ROOT / f'docs/releases/{version}.md', bundle / 'NOVEDADES.md')
         if system == 'windows':
             shutil.copy2(ROOT / 'docs/releases/PRUEBA-WINDOWS11.txt', bundle)
         shutil.copy2(ROOT / 'LICENSE', bundle / 'LICENSE-Nimbo-MIT.txt')

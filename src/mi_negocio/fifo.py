@@ -78,6 +78,47 @@ class FifoLedger:
             self.add(Lot(('return', sale_id, product_id), product_id, quantity, None,
                          ('', 0), reason='Restitución sin costo trazable'))
 
+    def customer_return(self, sale_id, line_id, product_id, quantity, restock):
+        original=(('sale-original',sale_id),product_id)
+        if original not in self.allocations:
+            self.allocations[original]=list(self.allocations[sale_id,product_id])
+        tranches=self.allocations[sale_id,product_id]
+        target=self.allocations[('customer-return',line_id),product_id]
+        while quantity and tranches:
+            lot,start,count=tranches.pop();used=min(quantity,count)
+            if used<count:tranches.append((lot,start,count-used))
+            offset=start+count-used;target.append((lot,offset,used))
+            if restock:
+                if lot not in self.lots[product_id]:self.add(lot)
+                lot.free.append((offset,used));lot.free.sort()
+            quantity-=used
+        if quantity:
+            lot=Lot(('untraced-return',line_id),product_id,quantity,None,('',0),reason='Devolución sin costo trazable')
+            target.append((lot,0,quantity))
+            if restock:self.add(lot)
+
+    def cancel_customer_return(self, sale_id, line_id, product_id, restocked):
+        from .storage import StorageError
+        key=(('customer-return',line_id),product_id)
+        tranches=self.allocations[key]
+        if not tranches:raise StorageError('No se encuentran las unidades originales de esta devolución.')
+        # Validate every exact cent range before removing any free stock.
+        if restocked:
+            for lot,start,qty in tranches:
+                covered=sum(max(0,min(start+qty,a+n)-max(start,a)) for a,n in lot.free)
+                if covered!=qty:raise StorageError('Las unidades devueltas ya fueron vendidas o utilizadas. Corrige esos movimientos antes de anular; otras unidades del modelo no las sustituyen.')
+            for lot,start,qty in tranches:
+                kept=[]
+                for a,n in lot.free:
+                    end=a+n
+                    if end<=start or a>=start+qty:kept.append((a,n));continue
+                    if a<start:kept.append((a,start-a))
+                    if end>start+qty:kept.append((start+qty,end-start-qty))
+                lot.free=kept
+        self.allocations[('customer-return-original',line_id),product_id]=list(tranches)
+        self.allocations[sale_id,product_id].extend(tranches)
+        self.allocations[key]=[]
+
     def reverse(self, receipt_id, product_id, quantity):
         for lot in self.lots[product_id]:
             if lot.receipt_id == receipt_id:

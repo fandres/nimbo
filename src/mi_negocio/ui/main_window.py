@@ -180,6 +180,7 @@ class MainWindow(QMainWindow):
         for signal in (self.sales_page.sales_changed,self.expenses_page.changed,self.purchases_page.purchases_changed,self.settings_page.settings_changed):
             signal.connect(self.money_page.refresh)
         self.settings_page.settings_changed.connect(self.home_page.refresh_summary)
+        self.home_page.inventory_low_requested.connect(self.open_low_stock)
         self.home_page.open_catalog.connect(lambda: self.navigate('catalog'))
         self.home_page.sales_period_requested.connect(self.open_home_sales)
         self.home_page.all_sales_requested.connect(lambda:self.open_home_sales(None,None))
@@ -193,6 +194,8 @@ class MainWindow(QMainWindow):
         from .reports_page import ReportsPage
         self.reports_page = ReportsPage(repository.connection, self)
         self.pages.addWidget(self.reports_page)
+        self.inventory_page.changed.connect(self.reports_page.refresh)
+        self.inventory_page.changed.connect(self.home_page.refresh_summary)
         from .contacts_page import ContactsPage
         self.contacts_page=ContactsPage(repository.connection,self)
         self.pages.addWidget(self.contacts_page)
@@ -233,6 +236,17 @@ class MainWindow(QMainWindow):
 
     def open_money_source(self,origin,key):
         if origin=='sale':self.open_expense_sale(key)
+        elif origin=='customer_return':
+            from ..customer_returns import CustomerReturnsRepository
+            from .customer_returns import ReturnsDialog
+            repo=CustomerReturnsRepository(self.sales_page.sales.connection)
+            try:
+                row=repo.get(key)
+                self.return_dialog=ReturnsDialog(repo,self,sale_id=row['sale_id'])
+                self.return_dialog.changed.connect(self.sales_page.changed);self.return_dialog.show()
+                for index,item in enumerate(self.return_dialog.rows):
+                    if item['id']==key:self.return_dialog.table.selectRow(index);break
+            except StorageError as error:self.show_sale_error(str(error))
         elif origin=='expense':self.expenses_page._open_dialog(key)
         elif origin=='loan':
             self.navigate('expenses');self.expenses_page.tabs.setCurrentIndex(2);self.expenses_page.loans.select_loan(key)
@@ -245,6 +259,9 @@ class MainWindow(QMainWindow):
             dialog.saved.connect(self.sales_page.changed)
             dialog.show()
         except StorageError as error:self.expenses_page.error.setText(str(error))
+
+    def open_low_stock(self):
+        self.navigate('inventory');self.inventory_page.show_low_stock()
 
     def offer_inventory_setup(self):
         try:

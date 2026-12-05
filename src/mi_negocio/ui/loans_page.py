@@ -1,3 +1,4 @@
+from .selection import selected_row
 """Préstamos: saldo inicial, pagos desglosados e historial."""
 from uuid import uuid4
 from PySide6.QtCore import Signal,QDate,Qt
@@ -77,11 +78,20 @@ class LoansPage(QWidget):
         actions=QHBoxLayout();pay=QPushButton('Registrar pago');pay.setObjectName('primary');edit=QPushButton('Corregir saldo inicial');history=QPushButton('Historial');actions.addWidget(pay);actions.addWidget(edit);actions.addWidget(history);root.addLayout(actions)
         root.addWidget(note('Pagos del préstamo seleccionado','cardTitle'));self.payments=table(['Fecha','Cuenta','Capital · COP','Intereses · COP','Total · COP','Estado']);root.addWidget(self.payments,1)
         cancel=QPushButton('Anular pago seleccionado');cancel.setObjectName('removeAction');root.addWidget(cancel)
+        self.pay_button=pay;self.edit_button=edit;self.history_button=history;self.cancel_button=cancel
+        self.payments.itemSelectionChanged.connect(self.update_actions)
         self.error=note('','error');root.addWidget(self.error)
         new.clicked.connect(self.new_loan);pay.clicked.connect(self.new_payment);edit.clicked.connect(self.edit_loan);history.clicked.connect(self.show_history);cancel.clicked.connect(self.cancel_payment);self.table.itemSelectionChanged.connect(self.refresh_payments);self.refresh()
 
     def selected(self):
-        i=self.table.currentRow();return self.rows[i] if 0<=i<len(self.rows) else None
+        i=selected_row(self.table);return self.rows[i] if 0<=i<len(self.rows) else None
+
+    def update_actions(self):
+        selected=self.selected() is not None
+        self.pay_button.setEnabled(selected);self.history_button.setEnabled(selected)
+        self.edit_button.setEnabled(selected and not self.payment_rows)
+        index=selected_row(self.payments)
+        self.cancel_button.setEnabled(0<=index<len(self.payment_rows) and not self.payment_rows[index]['cancelled_at'])
 
     def refresh(self):
         try:
@@ -106,6 +116,7 @@ class LoansPage(QWidget):
                 for j,value in enumerate([p['paid_on'],p['account'],format_cop(p['capital_cents']),format_cop(p['interest_cents']),format_cop(p['capital_cents']+p['interest_cents']),'Anulado' if p['cancelled_at'] else 'Pagado']):
                     item=QTableWidgetItem(value);item.setToolTip(p['cancellation_reason'] or p['note']);self.payments.setItem(i,j,item)
         except StorageError as e:self.error.setText(str(e))
+        self.update_actions()
 
     def new_loan(self):
         if LoanDialog(self.repository,self).exec():self.refresh();self.changed.emit()
@@ -116,7 +127,7 @@ class LoansPage(QWidget):
         row=self.selected()
         if row and LoanPaymentDialog(self.repository,self.settings,row,self).exec():self.refresh();self.changed.emit()
     def cancel_payment(self):
-        index=self.payments.currentRow()
+        index=selected_row(self.payments)
         if not 0<=index<len(self.payment_rows):return
         reason,ok=required_reason(self,'Anular pago','Motivo (se restituirá el capital al saldo pendiente):')
         if not ok:return

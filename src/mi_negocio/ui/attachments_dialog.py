@@ -23,13 +23,18 @@ class AttachmentsDialog(QDialog):
             layout.addWidget(note('Se guarda una copia en Documentos, por año y mes del registro. El original se conserva.'))
             layout.addWidget(note('Factura electrónica PDF/XML o comprobante PNG/JPG. El XML se conserva como documento; no rellena datos automáticamente.'))
         self.files=QListWidget();layout.addWidget(self.files,1)
-        row=QHBoxLayout();layout.addLayout(row)
+        row=QHBoxLayout();layout.addLayout(row);self.file_actions=[]
         for title,callback in [('Adjuntar archivos',self.add),('Abrir',self.open_file),('Ver carpeta',self.open_folder),('Quitar',self.remove)]:
             b=QPushButton(title);b.setAutoDefault(False);b.clicked.connect(callback);row.addWidget(b)
             if title=='Adjuntar archivos':b.setObjectName('primary')
+            else:self.file_actions.append(b);b.setEnabled(False)
         self.error=note('','error');layout.addWidget(self.error)
         close=QPushButton('Cerrar');close.clicked.connect(self.accept);layout.addWidget(close)
+        self.files.itemSelectionChanged.connect(self.update_actions)
         self.files.itemDoubleClicked.connect(self.open_file);self.refresh()
+
+    def update_actions(self):
+        for button in self.file_actions:button.setEnabled(bool(self.files.selectedItems()))
 
     def refresh(self):
         self.files.clear()
@@ -54,7 +59,7 @@ class AttachmentsDialog(QDialog):
             self.documents_changed.emit();self.files_added.emit(added)
 
     def selected(self):
-        item=self.files.currentItem()
+        selected=self.files.selectedItems();item=selected[0] if selected else None
         return item.data(Qt.UserRole) if item else None
 
     def open_file(self,*_):

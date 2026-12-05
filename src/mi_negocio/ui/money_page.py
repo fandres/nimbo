@@ -1,3 +1,4 @@
+from .selection import selected_row
 """Money dashboard, real movements and account opening balances."""
 from datetime import date
 import json
@@ -52,10 +53,24 @@ class MoneyPage(QWidget):
         row=QHBoxLayout();new=QPushButton('+ Nueva cuenta');opening=QPushButton('Configurar saldo inicial');history=QPushButton('Historial');setting_accounts=QPushButton('Editar cuentas en Configuración');row.addWidget(new);row.addWidget(opening);row.addWidget(history);row.addWidget(setting_accounts);a.addLayout(row);self.tabs.addTab(accounts,'Cuentas')
         self.accounts_table.cellDoubleClicked.connect(self.open_account_balance)
         new.clicked.connect(self.new_account);opening.clicked.connect(self.opening);history.clicked.connect(self.account_history);setting_accounts.clicked.connect(self.open_settings.emit)
+        self.opening_button=opening;self.history_button=history
+        self.accounts_table.itemSelectionChanged.connect(self.update_actions)
+        self.movements_table.itemSelectionChanged.connect(self.update_actions)
+        self.update_actions()
         self.review.clicked.connect(self.review_card);self.pay.clicked.connect(self.pay_card);settings.clicked.connect(self.open_settings.emit)
         self.view_button.clicked.connect(self.view_source);self.movements_table.cellDoubleClicked.connect(lambda *_:self.view_source());self.cancel_button.clicked.connect(self.cancel_entry)
         self.period.changed.connect(self.refresh);self.account_filter.currentIndexChanged.connect(self.refresh);self.grouping.currentIndexChanged.connect(self.refresh);self.search.textChanged.connect(self.refresh)
         self.timer=QTimer(self);self.timer.setInterval(60000);self.timer.timeout.connect(self.refresh_if_visible);self.timer.start();self.refresh()
+    def update_actions(self):
+        account=selected_row(self.accounts_table)
+        accounts=getattr(self,'accounts',[])
+        valid_account=0<=account<len(accounts) and accounts[account]['kind']!='withholding'
+        self.opening_button.setEnabled(valid_account);self.history_button.setEnabled(valid_account)
+        movement=selected_row(self.movements_table);rows=getattr(self,'rows',[])
+        selected=0<=movement<len(rows)
+        self.view_button.setEnabled(selected)
+        self.cancel_button.setEnabled(selected and rows[movement]['origin']=='money' and not rows[movement].get('cancelled',False))
+
     def export_pdf(self):
         self.export_status.hide()
         try:
@@ -74,7 +89,7 @@ class MoneyPage(QWidget):
                     'Ya existe este PDF. ¿Quieres reemplazarlo?',QMessageBox.Yes|QMessageBox.No,
                     QMessageBox.No)!=QMessageBox.Yes:return
             write_money_pdf(path,html)
-            self.error.clear();self.error.hide()
+            self.error.clear();self.error.hide();self.update_actions()
             self.export_status.setText('PDF guardado en: '+path);self.export_status.show()
         except (StorageError,ValidationError,OSError,ValueError,RuntimeError) as exc:
             self.error.setText(error_text(exc));self.error.show()
@@ -149,7 +164,7 @@ class MoneyPage(QWidget):
             self.opening()
 
     def opening(self):
-        row=self.accounts_table.currentRow()
+        row=selected_row(self.accounts_table)
         if row<0:self.error.setText('Selecciona una cuenta para configurar su saldo inicial.');self.error.show();return
         if self.accounts[row]['kind']=='withholding':
             self.error.setText('Retenciones de renta tiene saldo automático según los cobros de ventas.');self.error.show();return
@@ -183,17 +198,17 @@ class MoneyPage(QWidget):
         box=QVBoxLayout(self.detail);text=QTextEdit();text.setReadOnly(True)
         text.setPlainText('\n\n'.join(entries) or 'Sin registros');box.addWidget(text);self.detail.show()
     def account_history(self):
-        row=self.accounts_table.currentRow()
+        row=selected_row(self.accounts_table)
         if row>=0:self.show_text('Historial de saldo inicial',self.repository.history('opening',self.accounts[row]['id']))
     def view_source(self):
-        row=self.movements_table.currentRow()
+        row=selected_row(self.movements_table)
         if row<0:return
         r=self.rows[row]
         if r['origin']=='money':self.show_text('Historial del movimiento',self.repository.history('entry',r['source_id']))
         elif r['origin']=='card':self.watch(CardDetailDialog(self.cards,r['source_id'],self),'changed')
         else:self.open_source.emit(r['origin'],r['source_id'])
     def cancel_entry(self):
-        row=self.movements_table.currentRow()
+        row=selected_row(self.movements_table)
         if row<0:return
         r=self.rows[row]
         if r['origin']!='money':self.error.setText('Modifica o anula este movimiento desde su registro de origen.');self.error.show();return

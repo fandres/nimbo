@@ -179,3 +179,19 @@ QPushButton#homeRecent {background:white;border:0;border-bottom:1px solid #e8edf
 QPushButton#homeRecent:hover, QPushButton#homeRecent:focus {background:#edf2ff;}
 QFrame#homeAttention {border:0;border-bottom:1px solid #e8edf5;}
 '''
+
+# Named accents have higher QSS specificity than QPushButton:disabled. Override
+# them explicitly so an unavailable action never looks active (including hover).
+_DISABLED_NAMES = (
+    'primary', 'homeNewSale', 'newPurchase', 'navButton', 'futurePrimary',
+    'futureAction', 'link', 'paymentChoice', 'secondaryAction', 'removeAction',
+    'catalogEdit', 'catalogDeactivate', 'catalogActivate', 'quietAction',
+    'homeAction', 'homeMetric', 'homeRecent', 'reportPeriod', 'reportLink', 'quantityStep',
+)
+DISABLED_BUTTON_STYLE = ',\n'.join(['QPushButton:disabled']+
+    ['QPushButton#'+name+':disabled' for name in _DISABLED_NAMES])+''' {
+    color: #8b94a1; background: #f1f3f5; border-color: #dfe3e8;
+}
+QPushButton:disabled QLabel { color: #8b94a1; }
+'''
+STYLE += DISABLED_BUTTON_STYLE

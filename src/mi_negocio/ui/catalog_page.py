@@ -1,3 +1,4 @@
+from .selection import selected_row
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -190,7 +191,7 @@ class CatalogPage(QWidget):
         return label
 
     def _selected(self):
-        row = self.table.currentRow()
+        row = selected_row(self.table)
         return self.products[row] if self.table.selectionModel().hasSelection() and 0 <= row < len(self.products) else None
 
     def _update_actions(self):

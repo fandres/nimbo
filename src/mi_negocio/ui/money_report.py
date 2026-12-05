@@ -22,7 +22,7 @@ def build_money_report(rows, start, end, account_name, query='', account_id=None
     all_in = sum(max(0, r['delta']) for r in rows)
     all_out = sum(max(0, -r['delta']) for r in rows)
     sources = {'sale': 'Venta', 'expense': 'Gasto', 'loan': 'Préstamo',
-               'money': 'Movimiento', 'card': 'Tarjeta'}
+               'money': 'Movimiento', 'card': 'Tarjeta', 'customer_return':'Devolución de cliente'}
     body = []
     for row in rows:
         labels = []

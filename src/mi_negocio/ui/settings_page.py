@@ -189,6 +189,9 @@ class SettingsPage(QWidget):
             self.sale_permissions[action]=control;sale_box.addWidget(control)
             control.toggled.connect(lambda enabled,a=action:self._save_sale_permission(a,enabled))
         sale_box.addWidget(note('Eliminar está desactivado por defecto. Anular conserva la venta; eliminar borra la venta y sus cobros y pagos asociados. Cada eliminación requiere confirmación.'))
+        from .customer_returns import ReturnSettings
+        self.return_settings=ReturnSettings(repository.connection);sale_box.addWidget(self.return_settings)
+        self.return_settings.changed.connect(self.settings_changed.emit)
         self.sale_options_error=note('','error');sale_box.addWidget(self.sale_options_error);sale_box.addStretch();tabs.addTab(sale_options,'Ventas')
         self.require_identification.toggled.connect(self._save_sale_preference)
         from ..inventory_repository import InventoryRepository

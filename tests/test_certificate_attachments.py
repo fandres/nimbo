@@ -100,5 +100,5 @@ def test_certificate_documents_migration_rolls_back(tmp_path,monkeypatch):
         assert not c.execute("SELECT name FROM sqlite_master WHERE name='retention_certificate_documents'").fetchone()
     monkeypatch.setattr(module,'migrate_certificate_documents',original)
     cat=CatalogRepository(tmp_path/'db')
-    assert cat.connection.execute('PRAGMA user_version').fetchone()[0]==30
+    assert cat.connection.execute('PRAGMA user_version').fetchone()[0]==34
     cat.close()

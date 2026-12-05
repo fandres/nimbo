@@ -1,3 +1,4 @@
+from .style import DISABLED_BUTTON_STYLE
 """Inicio: resumen honesto del alcance disponible y acceso al catálogo."""
 from PySide6.QtCore import QDate, QLocale, Qt, Signal, QTimer
 from PySide6.QtWidgets import (
@@ -44,6 +45,7 @@ class HomeAction(QPushButton):
 
 
 class HomePage(QWidget):
+    inventory_low_requested=Signal()
     open_catalog=Signal()
     new_sale_requested=Signal()
     pending_requested=Signal()
@@ -69,8 +71,8 @@ class HomePage(QWidget):
         self.actions=QWidget();actions=QHBoxLayout(self.actions);actions.setContentsMargins(0,0,0,0)
         self.new_purchase_button=QPushButton('+ Nueva compra');self.new_expense_button=QPushButton('+ Nuevo gasto');self.new_sale_button=QPushButton('+ Nueva venta')
         self.new_sale_button.setObjectName('primary')
-        self.new_purchase_button.setStyleSheet('QPushButton {color:#7040b0;background:#f4eefb;} QPushButton:hover {background:#e8daf7;}')
-        self.new_expense_button.setStyleSheet('QPushButton {color:#99621e;background:#fff5e9;} QPushButton:hover {background:#ffead0;}')
+        self.new_purchase_button.setStyleSheet('QPushButton {color:#7040b0;background:#f4eefb;} QPushButton:hover {background:#e8daf7;}' + DISABLED_BUTTON_STYLE)
+        self.new_expense_button.setStyleSheet('QPushButton {color:#99621e;background:#fff5e9;} QPushButton:hover {background:#ffead0;}' + DISABLED_BUTTON_STYLE)
         self.future_actions=[]
         for button,signal,enabled in [(self.new_purchase_button,self.new_purchase_requested,purchases_available),(self.new_expense_button,self.new_expense_requested,expenses_available),(self.new_sale_button,self.new_sale_requested,sales is not None)]:
             button.setMinimumHeight(40);button.setCursor(Qt.PointingHandCursor);button.clicked.connect(signal.emit);button.setEnabled(enabled);actions.addWidget(button)
@@ -173,7 +175,7 @@ class HomePage(QWidget):
         self.change_text('sales',data['sales_total'],data['sales_previous']);self.change_text('expenses',data['expenses_total'],data['expenses_previous'])
         self.pending_detail.setText(f"{len(data['pending'])} pendientes · Todos los meses")
         missing=data['money']['missing'];self.cash_detail.setText(f'Saldo parcial · {missing} cuentas sin configurar' if missing else 'Efectivo y bancos · disponible hoy')
-        for frame,text in zip(self.metric_cards,['Ventas vigentes por fecha de venta. Incluye IVA y envío cobrado.','Gastos registrados, incluidos pendientes y comisiones. No equivale a pagos realizados.','Total bruto de todas las ventas vigentes pendientes de cobro.','Saldos iniciales más entradas menos salidas registradas. Excluye tarjetas y retenciones. No es utilidad.']):frame.setToolTip(text)
+        for frame,text in zip(self.metric_cards,['Ventas vigentes por fecha de venta. Incluye IVA y envío cobrado.','Gastos registrados, incluidos pendientes y comisiones. No equivale a pagos realizados.','Cobros pendientes de ventas vigentes y dinero por recuperar de devoluciones anuladas.','Saldos iniciales más entradas menos salidas registradas. Excluye tarjetas y retenciones. No es utilidad.']):frame.setToolTip(text)
         configured=any(a['configured'] for a in data['money']['balances'] if not a['is_card'] and a['kind']!='withholding')
         if missing and not configured:self.cash_value.setText('Sin configurar')
         self.cash_detail.setStyleSheet('color:#875500;background:#fff3d6;padding:6px;border-radius:6px;' if missing else '')
@@ -184,7 +186,9 @@ class HomePage(QWidget):
         self.clear_rows(self.attention_rows)
         if data['pending']:
             sale=data['pending'][0]
-            self.attention_row('Venta '+(sale['invoice_ref'] or '#'+str(sale['id']))+' por cobrar',f"{sale['method_name']} · {sale['sold_on']} · {format_cop(sale['total_cents'])}",'Cobrar',lambda checked=False,key=sale['id']:self.sale_requested.emit(key,True),True)
+            self.attention_row('Venta '+(sale['invoice_ref'] or '#'+str(sale['id']))+' por cobrar',f"{sale['method_name']} · {sale['sold_on']} · {format_cop(sale['pending_cents'])}",'Recuperar' if sale.get('recovery_pending_cents') else 'Cobrar',lambda checked=False,key=sale['id']:self.sale_requested.emit(key,True),True)
+        if data['low_stock']:
+            self.attention_row(f"{len(data['low_stock'])} productos necesitan reposición",'Existencias disponibles iguales o inferiores al mínimo configurado.','Ver inventario',self.inventory_low_requested.emit)
         if data['unpaid']:
             detail=format_cop(data['unpaid_total'])
             if data['next_due']:detail+=' · Vencimiento: '+data['next_due']
@@ -196,8 +200,8 @@ class HomePage(QWidget):
         for sale in data['recent']:
             button=HomeAction();button.setObjectName('homeRecent');button.setCursor(Qt.PointingHandCursor)
             row=QHBoxLayout(button);row.setContentsMargins(8,8,8,8)
-            values=[sale['sold_on'],'Venta '+(sale['invoice_ref'] or '#'+str(sale['id'])),sale['method_name'],'Recibido' if sale['received'] else 'Pendiente',format_cop(sale['total_cents'])]
+            values=[sale['sold_on'],'Venta '+(sale['invoice_ref'] or '#'+str(sale['id'])),sale['method_name'],'Por recuperar' if sale.get('recovery_pending_cents') else 'Saldada por devolución' if sale.get('settled_by_return') else 'Recibido' if sale['received'] else 'Pendiente',format_cop(sale['total_cents'])]
             for i,text in enumerate(values):
                 cell=label(text);cell.setAttribute(Qt.WA_TransparentForMouseEvents);row.addWidget(cell,1 if i in (1,2) else 0)
-                if i==3:cell.setStyleSheet('color:'+('#137844' if sale['received'] else '#975d00')+';background:'+('#ddf5e8' if sale['received'] else '#fff0cd')+';border-radius:9px;padding:4px 8px;')
+                if i==3:cell.setStyleSheet('color:'+('#137844' if sale['received'] and not sale.get('recovery_pending_cents') else '#975d00')+';background:'+('#ddf5e8' if sale['received'] and not sale.get('recovery_pending_cents') else '#fff0cd')+';border-radius:9px;padding:4px 8px;')
             button.setAccessibleName(' · '.join(values));button.setToolTip(sale['customer_name']+' · Abrir detalle');button.clicked.connect(lambda checked=False,key=sale['id']:self.sale_requested.emit(key,False));self.recent_rows.addWidget(button)

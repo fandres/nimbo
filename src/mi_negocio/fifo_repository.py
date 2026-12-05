@@ -71,6 +71,20 @@ def reconstruct_fifo(connection):
                 ledger.consume(product, -delta, sale_id=sale_id)
             elif delta > 0:
                 ledger.restore(sale_id, product, delta)
+        elif kind == 'customer_return':
+            line=connection.execute('SELECT l.*,r.sale_id FROM customer_return_lines l JOIN customer_returns r ON r.id=l.return_id WHERE l.id=?',(int(parts[1]),)).fetchone()
+            ledger.customer_return(line['sale_id'],line['id'],product,line['quantity'],line['disposition']=='available')
+        elif kind == 'customer_return_cancellation':
+            line=connection.execute('SELECT l.*,r.sale_id FROM customer_return_lines l JOIN customer_returns r ON r.id=l.return_id WHERE l.id=?',(int(parts[1]),)).fetchone()
+            ledger.cancel_customer_return(line['sale_id'],line['id'],product,line['disposition']=='available')
+        elif kind == 'outflow':
+            key = ('outflow', int(parts[1]))
+            ledger.consume(product, -delta, sale_id=key)
+            # Historical tranches remain consultable after cancellation. Only the
+            # active allocation is restored or participates in receipt protection.
+            ledger.allocations[('outflow-original', key[1]), product] = list(ledger.allocations[key, product])
+        elif kind == 'outflow_cancellation':
+            ledger.restore(('outflow', int(parts[1])), product, delta)
         elif kind == 'reversal':
             ledger.reverse(int(parts[1]), product, -delta)
         elif delta < 0:
@@ -84,6 +98,8 @@ def reconstruct_fifo(connection):
 def receipt_has_sales(connection, receipt_id):
     ledger = reconstruct_fifo(connection)
     active = {r[0] for r in connection.execute('SELECT id FROM sales WHERE cancelled_at IS NULL')}
+    active.update(('outflow', r[0]) for r in connection.execute('SELECT id FROM inventory_outflows WHERE cancelled_at IS NULL'))
+    active.update(('customer-return',r[0]) for r in connection.execute("SELECT id FROM customer_return_lines"))
     return any(lot.receipt_id == receipt_id and qty > 0
                for (sale_id, _), tranches in ledger.allocations.items() if sale_id in active
                for lot, _, qty in tranches)

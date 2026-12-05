@@ -1,3 +1,4 @@
+from .style import DISABLED_BUTTON_STYLE
 """Listado de pedidos registrados: no es inventario ni flujo de caja."""
 from .attachments_dialog import attachment_button, with_attachment
 from PySide6.QtCore import Qt, Signal, QSize
@@ -90,7 +91,7 @@ class PurchasesPage(QWidget):
         self.pending_count.setToolTip('Ver pedidos vigentes con costos pendientes en el período y búsqueda actuales')
         self.receipt_count.setToolTip('Ver pedidos vigentes pendientes de recepción en el período y búsqueda actuales')
         for widget,bg,fg in [(self.pending_count,'#fff1d1','#925400'),(self.receipt_count,'#e3eaff','#284bb5')]:
-            widget.setStyleSheet('QPushButton { background: '+bg+'; color: '+fg+'; border: 0; border-radius: 14px; padding: 6px 12px; }')
+            widget.setStyleSheet('QPushButton { background: '+bg+'; color: '+fg+'; border: 0; border-radius: 14px; padding: 6px 12px; }' + DISABLED_BUTTON_STYLE)
             shortcuts.addWidget(widget)
         shortcuts.addStretch();root.addLayout(shortcuts)
         self.pending_count.clicked.connect(lambda:self._quick_filter('costs'))

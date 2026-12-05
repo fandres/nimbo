@@ -2,7 +2,7 @@ name: Build macOS RC
 on:
   workflow_dispatch:
   push:
-    branches: [codex/rc1-packaging]
+    branches: [codex/rc1-packaging, codex/release-0.7.0-rc.2]
     paths:
       - 'src/**'
       - 'packaging/**'
@@ -49,3 +49,29 @@ jobs:
             dist/*.dmg.json
           if-no-files-found: error
           retention-days: 30
+  rc2-draft:
+    if: github.ref == 'refs/heads/codex/release-0.7.0-rc.2'
+    needs: macos
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Nimbo-macos-*
+          merge-multiple: true
+          path: release-assets
+      - name: Prepare RC2 draft and attach verified macOS packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.7.0-rc.2
+          if gh release view "$tag" --json isDraft > /tmp/release-state.json 2>/dev/null; then
+            python -c 'import json; assert json.load(open("/tmp/release-state.json"))["isDraft"], "Release already published; do not overwrite"'
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --draft --prerelease --title 'Nimbo 0.7.0-rc.2' --notes-file docs/releases/0.7.0-rc.2.md
+          fi
+          gh release upload "$tag" release-assets/* --clobber

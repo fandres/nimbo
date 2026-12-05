@@ -1,3 +1,4 @@
+from .selection import selected_row
 """Configuración de conceptos del punto 3 de las compras."""
 from .purchase_cost_rules_editor import PurchaseCostRulesEditor
 from PySide6.QtCore import Signal
@@ -40,8 +41,8 @@ class PurchaseConceptsEditor(QWidget):
     def clear(self):
         self.key=None;self.table.clearSelection();self.table.setCurrentCell(-1,-1);self.name.clear();self.enabled.setChecked(True);self.error.clear();self.status.clear();self.remove.setEnabled(False);self.name.setFocus()
     def select(self):
-        i=self.table.currentRow()
-        if not 0<=i<len(self.rows):return
+        i=selected_row(self.table)
+        if not 0<=i<len(self.rows):self.remove.setEnabled(False);return
         row=self.rows[i];self.key=row['key'];self.name.setText(row['name']);self.enabled.setChecked(bool(row['enabled']));self.group.setCurrentIndex(self.group.findData(row['summary_group']));self.remove.setEnabled(True)
     def persist(self):
         if not check(self,[required(self.name,'el nombre del concepto')],self.error):return
@@ -51,7 +52,7 @@ class PurchaseConceptsEditor(QWidget):
             self.table.selectRow(next(i for i,r in enumerate(self.rows) if r['key']==self.key));self.status.setText('Concepto guardado. Para un pedido existente, abre la compra y pulsa Actualizar conceptos.');self.changed.emit()
         except StorageError as error:check(self,[(self.name,str(error))],self.error)
     def remove_selected(self):
-        if not self.key:return
+        if not self.key or selected_row(self.table)<0:return
         try:
             result=self.repository.remove(self.key);self.clear();self.refresh();self.status.setText('Concepto desactivado; se conserva el historial.' if result=='disabled' else 'Concepto eliminado.');self.changed.emit()
         except StorageError as error:self.error.setText(str(error))

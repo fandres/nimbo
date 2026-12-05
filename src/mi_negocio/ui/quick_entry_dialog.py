@@ -1,3 +1,5 @@
+from .selection import selected_row
+from .style import DISABLED_BUTTON_STYLE
 """Spreadsheet-like entry, with durable incomplete rows."""
 import csv
 import io
@@ -21,7 +23,7 @@ EXPENSES=[('date','Fecha'),('concept','Concepto'),('category','Categoría'),('am
 def quick_button(parent=None):
     button=QPushButton('Ingreso rápido',parent);button.setIcon(icon('table'));button.setCursor(Qt.PointingHandCursor)
     button.setToolTip('Registrar varias filas o completar pendientes')
-    button.setStyleSheet('QPushButton {background:#e8eeff;color:#284bb5;border:1px solid #c6d3fa;border-radius:8px;padding:9px 14px;} QPushButton:hover {background:#d9e3ff;border-color:#315bea;} QPushButton:pressed {background:#ccd9ff;}')
+    button.setStyleSheet('QPushButton {background:#e8eeff;color:#284bb5;border:1px solid #c6d3fa;border-radius:8px;padding:9px 14px;} QPushButton:hover {background:#d9e3ff;border-color:#315bea;} QPushButton:pressed {background:#ccd9ff;}' + DISABLED_BUTTON_STYLE)
     return button
 
 
@@ -59,9 +61,10 @@ class QuickEntryDialog(QDialog):
         root=QVBoxLayout(self);root.addWidget(note('Ingreso rápido · '+('Ventas' if kind=='sales' else 'Gastos'),'heading'))
         root.addWidget(note('Cada fila es una operación independiente. Puedes guardar datos incompletos: quedarán en rojo como pendientes de completar.'))
         root.addWidget(note('Tab: siguiente celda · Ctrl+V: pegar filas sin encabezados · Fechas: dd/mm/aaaa · Importes en COP. Desliza horizontalmente para ver más campos.'))
-        bar=QHBoxLayout()
+        bar=QHBoxLayout();self.selection_buttons=[]
         for title,callback in [('Agregar fila',self.add_row),('Duplicar fila',self.duplicate),('Quitar filas',self.remove_rows),('Pegar desde Excel',self.paste),('Reintentar pendientes',lambda:self.persist(retry=True))]:
             button=QPushButton(title);button.clicked.connect(callback);bar.addWidget(button)
+            if title in ('Duplicar fila','Quitar filas'):self.selection_buttons.append(button);button.setEnabled(False)
         bar.addStretch();root.addLayout(bar)
         self.table=EntryTable(0,len(self.fields)+1);self.table.setHorizontalHeaderLabels([title for _,title in self.fields]+['Estado / por completar'])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.table.verticalHeader().setDefaultSectionSize(40)
@@ -70,6 +73,7 @@ class QuickEntryDialog(QDialog):
         for i,(key,_) in enumerate(self.fields):self.table.setColumnWidth(i,widths.get(key,145))
         self.table.setColumnWidth(len(self.fields),420);root.addWidget(self.table,1)
         self.table.itemChanged.connect(self._edited);self.table.paste_requested.connect(self.paste)
+        self.table.itemSelectionChanged.connect(self.update_selection_actions)
         self.row_details=note('');root.addWidget(self.row_details)
         self.table.currentCellChanged.connect(self.show_row_details)
         self.status=note('');root.addWidget(self.status)
@@ -90,6 +94,11 @@ class QuickEntryDialog(QDialog):
                 if record and record['id']==entry_id:self.table.setCurrentCell(i,0);self.table.scrollToItem(self.table.item(i,0));break
         self.add_row();self.dirty=False
         for button in self.findChildren(QPushButton):button.setAutoDefault(False)
+
+    def update_selection_actions(self):
+        rows={i.row() for i in self.table.selectedIndexes()}
+        self.selection_buttons[0].setEnabled(bool(rows))
+        self.selection_buttons[1].setEnabled(any(r<len(self.records) and (not self.records[r] or self.records[r]['operation_id'] is None) for r in rows))
 
     def show_row_details(self,row,*_):
         record=self.records[row] if 0<=row<len(self.records) else None
@@ -132,7 +141,7 @@ class QuickEntryDialog(QDialog):
             self.table.blockSignals(True);self.table.item(item.row(),len(self.fields)).setText('Cambios sin guardar');self.table.blockSignals(False)
 
     def duplicate(self):
-        row=self.table.currentRow()
+        row=selected_row(self.table)
         if row>=0:self.add_row(payload=self.payload(row));self.table.setCurrentCell(self.table.rowCount()-1,0)
 
     def remove_rows(self):
@@ -153,7 +162,7 @@ class QuickEntryDialog(QDialog):
         text=QApplication.clipboard().text()
         if not text:return
         values=list(csv.reader(io.StringIO(text),delimiter='\t'))
-        start=max(0,self.table.currentRow());column=max(0,self.table.currentColumn())
+        start=max(0,selected_row(self.table));column=max(0,self.table.currentColumn())
         if column>=len(self.fields):column=0
         if len(values)>500 or any(len(v)+column>len(self.fields) for v in values):
             self.status.setText('Pega hasta 500 filas y solo las columnas de datos, en el orden de los encabezados.');return
@@ -188,7 +197,7 @@ class QuickEntryDialog(QDialog):
                         fields=result.get('error_fields',{})
                         first_issue=next(((row,col) for col,(key,_) in enumerate(self.fields) if key in fields),None)
                 else:posted+=1
-            self.show_row_details(self.table.currentRow())
+            self.show_row_details(selected_row(self.table))
             self.dirty=failed
             self.status.setText(f'{posted} registradas · {pending} pendientes guardadas.'+(' No se guardaron: '+' · '.join(errors) if failed else ' Puedes cerrar y retomarlas desde Movimientos.'))
             self.saved.emit()

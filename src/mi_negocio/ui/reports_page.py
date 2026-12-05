@@ -1,3 +1,4 @@
+from .style import DISABLED_BUTTON_STYLE
 """Independent read-only report filters, preview and atomic PDF export."""
 from calendar import monthrange
 from datetime import date
@@ -435,7 +436,7 @@ class ReportsPage(QWidget):
         root.addWidget(self.tabs, 1)
         self.tabs.currentChanged.connect(self.refresh)
         self.sync_export()
-        self.setStyleSheet(REPORT_STYLE)
+        self.setStyleSheet(REPORT_STYLE + DISABLED_BUTTON_STYLE)
 
     def sync_export(self):
         if self.panels:

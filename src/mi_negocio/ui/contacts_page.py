@@ -83,17 +83,17 @@ class ContactsPage(QWidget):
 
     def show_history(self):
         sales,purchases=self.repository.history(self.current['id'])
-        pending=sum(s['total_cents'] for s in sales if not s['cancelled_at'] and not s['received'])
+        pending=sum(s['pending_cents'] for s in sales if not s['cancelled_at'])
         self.summary.setText(f'{len(sales)} ventas · {len(purchases)} compras · Por cobrar: {format_cop(pending)}')
         self.operations=[('sale',s,s['sold_on']) for s in sales]+[('purchase',p,p['purchased_on']) for p in purchases]
         self.operations.sort(key=lambda row:row[2],reverse=True)
         self.history.setRowCount(len(self.operations))
         for i,(kind,row,day) in enumerate(self.operations):
             total=row['total_cents'] if kind=='sale' else row['totals']['total_cents']
-            state='Anulada' if row['cancelled_at'] else ('Recibido' if row['received'] else 'Por cobrar') if kind=='sale' else 'Compra registrada'
+            state='Anulada' if row['cancelled_at'] else ('Por recuperar' if row.get('recovery_pending_cents') else 'Saldada por devolución' if row.get('settled_by_return') else 'Recibido' if row['received'] else 'Por cobrar') if kind=='sale' else 'Compra registrada'
             for j,text in enumerate((day,('Venta' if kind=='sale' else 'Compra')+f" #{row['id']}",format_cop(total),state)):
                 item=QTableWidgetItem(text);item.setToolTip(text);self.history.setItem(i,j,item)
-                if state=='Por cobrar':
+                if state in ('Por cobrar','Por recuperar'):
                     from PySide6.QtGui import QColor
                     item.setBackground(QColor('#fff3df'))
 

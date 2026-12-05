@@ -5,6 +5,8 @@ from decimal import Decimal
 import json
 from uuid import uuid4
 from collections import defaultdict
+from .customer_returns import total_credit, guard_returns, snapshot_policy
+from .customer_return_corrections import recovery_pending
 from .withholding import deducted
 from .vat import sale_line_amounts
 from .commissions import effective_fee, decode_tiers, validate_fee
@@ -35,16 +37,18 @@ class SalesRepository:
         with operation(self.connection):
             self._require_permission('delete')
             sale=self._get(sale_id)
+            guard_returns(self.connection,sale_id)
             from .inventory_repository import cancel_sale
             if not sale['cancelled_at']:cancel_sale(self.connection,sale_id)
             # Keep the sequence beyond deleted IDs: inventory and document paths use them.
             self.connection.execute('UPDATE sale_id_sequence SET last_id=MAX(last_id,?) WHERE id=1',(sale_id,))
-            for table in ('receipts','shipping_payments','sale_lines','sale_revisions'):
+            for table in ('sale_collection_amounts','sale_return_policies','receipts','shipping_payments','sale_lines','sale_revisions'):
                 self.connection.execute(f'DELETE FROM {table} WHERE sale_id=?',(sale_id,))
             self.connection.execute("DELETE FROM attachments WHERE owner_kind='sale' AND owner_id=?",(sale_id,))
             self.connection.execute('DELETE FROM sales WHERE id=?',(sale_id,))
 
     def _replace_lines(self, sale, lines):
+        guard_returns(self.connection,sale['id'])
         self._require_permission('edit')
         totals=calculate_totals(lines,sale['shipping_charged_cents'],sale['shipping_cost_cents'],
             Decimal(sale['rate_percent']),sale['fixed_cents'],vat_enabled=bool(sale['vat_enabled']),
@@ -95,7 +99,20 @@ class SalesRepository:
         result['received']=result['receipt'] is not None
         actual=result['receipt']['commission_cents'] if result['receipt'] else result['commission_cents']
         result['deposit_cents']=result['total_cents']-actual-deducted(result)
-        result['net_after_shipping_cents']=result['deposit_cents']-result['shipping_cost_cents']
+        result['return_credit_cents']=total_credit(self.connection,key)
+        result['net_total_cents']=result['total_cents']-result['return_credit_cents']
+        result['recovery_pending_cents']=recovery_pending(self.connection,key)
+        result['pending_cents']=result['recovery_pending_cents'] if result['received'] else result['net_total_cents']
+        collection=self.connection.execute('SELECT * FROM sale_collection_amounts WHERE sale_id=?',(key,)).fetchone()
+        gross=collection['gross_cents'] if collection else result['total_cents'] if result['received'] else result['net_total_cents']
+        retained=collection['withholding_cents'] if collection else deducted(dict(result,total_cents=gross))
+        result['collection_gross_cents']=gross;result['collection_withholding_cents']=retained
+        if collection:result['withholding_cents']=retained
+        result['settled_by_return']=bool(not result['received'] and result['return_credit_cents'] and result['net_total_cents']==0)
+        result['deposit_cents']=gross-actual-retained
+        refund_due=self.connection.execute('SELECT COALESCE(SUM(refund_cents),0) FROM customer_returns WHERE sale_id=? AND (cancelled_at IS NULL OR refunded_on IS NOT NULL)',(key,)).fetchone()[0]
+        recovered=self.connection.execute('SELECT COALESCE(SUM(recovery_due_cents),0) FROM customer_returns WHERE sale_id=? AND recovered_on IS NOT NULL',(key,)).fetchone()[0]
+        result['net_after_shipping_cents']=result['deposit_cents']-result['shipping_cost_cents']-refund_due+recovered
         return result
 
     def _editable(self, sale_id):
@@ -108,6 +125,7 @@ class SalesRepository:
         with operation(self.connection):
             self._require_permission('cancel')
             sale=self._get(sale_id)
+            guard_returns(self.connection,sale_id)
             if not sale['cancelled_at']:
                 from .inventory_repository import cancel_sale
                 cancel_sale(self.connection,sale_id)
@@ -148,6 +166,7 @@ class SalesRepository:
             values=(next_id,)+values
             key=self.connection.execute('INSERT INTO sales(id,request_id,request_payload,sold_on,invoice_ref,method_id,method_name,provider,rate_percent,fixed_cents,destination_account_id,shipping_enabled,shipping_charged_cents,shipping_cost_cents,subtotal_cents,total_cents,commission_cents) VALUES('+','.join('?' for _ in values)+')',values).lastrowid
             self.connection.execute('UPDATE sales SET vat_enabled=?,vat_rate=?,vat_included=?,base_cents=?,vat_cents=? WHERE id=?',(int(draft.vat_enabled),str(draft.vat_rate),int(draft.vat_included),totals.base_cents,totals.vat_cents,key))
+            snapshot_policy(self.connection,key)
             self.connection.execute('UPDATE sales SET withholding_deducted=1 WHERE id=?',(key,))
             self.connection.execute('UPDATE sales SET customer_alias=?,customer_phone=? WHERE id=?',(draft.customer_alias.strip(),draft.customer_phone.strip(),key))
             carrier_name = ''
@@ -184,18 +203,25 @@ class SalesRepository:
     def _receipt(self,key,receipt):
         sale=self._editable(key)
         if sale['receipt']: raise StorageError('Esta venta ya tiene un cobro registrado.')
+        if sale['settled_by_return']:raise StorageError('Esta venta quedó saldada por devolución; no requiere cobro.')
         check_cents(receipt.commission_cents)
         if not date.fromisoformat(sale['sold_on'])<=receipt.received_on<=date.today():
             raise StorageError('La fecha de cobro debe estar entre la venta y hoy.')
-        if receipt.commission_cents+deducted(sale)>sale['total_cents']: raise StorageError('La comisión y la retención superan el total cobrado.')
+        gross=sale['net_total_cents']; retained=deducted(dict(sale,total_cents=gross))
+        if receipt.commission_cents+retained>gross: raise StorageError('La comisión y la retención superan el total cobrado.')
         self._account(receipt.account_id)
         method=self.connection.execute('SELECT account_kind FROM payment_methods WHERE id=?',(sale['method_id'],)).fetchone()
         if method and method[0]=='bank':
             account=self.connection.execute('SELECT kind FROM accounts WHERE id=?',(receipt.account_id,)).fetchone()
             if account[0]!='bank':raise StorageError('Para esta forma de pago elige una cuenta bancaria o billetera.')
+        last_return=self.connection.execute('SELECT MAX(returned_on) FROM customer_returns WHERE sale_id=?',(key,)).fetchone()[0]
+        if last_return and str(receipt.received_on)<last_return:raise StorageError('El cobro debe ser posterior o igual a la devolución que redujo su importe.')
         self.connection.execute('INSERT INTO receipts VALUES(?,?,?,?)',(key,receipt.received_on.isoformat(),receipt.account_id,receipt.commission_cents))
+        if sale['return_credit_cents']:
+            self.connection.execute('INSERT INTO sale_collection_amounts VALUES(?,?,?)',(key,gross,retained))
 
     def _set_payment_method(self,sale,method):
+        guard_returns(self.connection,sale['id'])
         if sale['receipt']:raise StorageError('La forma de pago de un cobro registrado se conserva en el historial.')
         self._require_permission('edit')
         from .settings_repository import SettingsRepository
@@ -252,6 +278,7 @@ class SalesRepository:
             self._require_permission('edit')
             sale = self._editable(sale_id)
             before=sale
+            guard_returns(self.connection,sale_id)
             if expected_sale is not None and before!=expected_sale:raise StorageError('La venta cambió. Cierra y vuelve a abrir para actualizar los datos.')
             if lines is not None:
                 self._replace_lines(sale,lines)
@@ -288,6 +315,7 @@ class SalesRepository:
         with operation(self.connection):
             self._require_permission('edit')
             self._editable(sale_id)
+            guard_returns(self.connection,sale_id)
             if self.connection.execute('UPDATE sales SET invoice_ref=? WHERE id=?',(reference.strip(),sale_id)).rowcount!=1:
                 raise StorageError('La venta no existe.')
             if has_withholding is not None:
@@ -313,13 +341,30 @@ class SalesRepository:
             clauses.append('s.vat_enabled=?');args.append(int(filters.vat_enabled))
         if filters.has_withholding is not None:
             clauses.append('s.has_withholding=?');args.append(int(filters.has_withholding))
-        if filters.received is not None: clauses.append('r.sale_id IS '+('NOT NULL' if filters.received else 'NULL'))
+        # Collection state is filtered after including recovery obligations.
         if filters.query:
             clauses.append('(instr(casefold(s.invoice_ref),?)>0 OR instr(casefold(s.customer_name),?)>0 OR instr(casefold(s.customer_alias),?)>0 OR instr(casefold(s.customer_phone),?)>0 OR EXISTS(SELECT 1 FROM sale_lines l WHERE l.sale_id=s.id AND (instr(casefold(l.code),?)>0 OR instr(casefold(l.name),?)>0)))')
             args.extend([filters.query.casefold()]*6)
         with operation(self.connection):
             rows=self.connection.execute('SELECT s.*, a.name AS account_name, r.sale_id IS NOT NULL AS received, COALESCE(r.commission_cents,s.commission_cents) AS actual_commission_cents FROM sales s LEFT JOIN receipts r ON r.sale_id=s.id JOIN accounts a ON a.id=COALESCE(r.account_id,s.destination_account_id)'+(' WHERE '+' AND '.join(clauses) if clauses else '')+' ORDER BY s.sold_on DESC,s.id DESC',args).fetchall()
-        return [dict(r,withholding_cents=informative_withholding(r['total_cents']) if r['has_withholding'] else 0) for r in rows]
+        result=[]
+        for r in rows:
+            item=dict(r,withholding_cents=informative_withholding(r['total_cents']) if r['has_withholding'] else 0)
+            credit=total_credit(self.connection,r['id'])
+            item['original_total_cents']=r['total_cents'];item['return_credit_cents']=credit
+            item['total_cents']-=credit
+            item['settled_by_return']=bool(not item['received'] and credit and item['total_cents']==0)
+            item['recovery_pending_cents']=recovery_pending(self.connection,r['id'])
+            item['pending_cents']=item['recovery_pending_cents'] if item['received'] else item['total_cents']
+            item['received_cents']=item['total_cents']-item['pending_cents']
+            if filters.received is False and not item['pending_cents']:continue
+            if filters.received is True and (not item['received'] or item['pending_cents']):continue
+            collection=self.connection.execute('SELECT withholding_cents FROM sale_collection_amounts WHERE sale_id=?',(r['id'],)).fetchone()
+            if collection:item['withholding_cents']=collection[0]
+            elif not item['received']:item['withholding_cents']=informative_withholding(item['total_cents']) if item['has_withholding'] else 0
+            item['vat_cents']-=self.connection.execute('SELECT COALESCE(SUM(vat_cents),0) FROM customer_returns WHERE sale_id=? AND cancelled_at IS NULL',(r['id'],)).fetchone()[0]
+            result.append(item)
+        return result
 
     def list_lines(self, sale_ids):
         """Historical labels/prices and current catalog classification, in bounded batches."""
@@ -331,6 +376,10 @@ class SalesRepository:
                 result.extend(dict(row) for row in self.connection.execute(
                     'SELECT l.*,p.kind FROM sale_lines l JOIN products p ON p.id=l.product_id WHERE l.sale_id IN ('+
                     ','.join('?' for _ in batch)+') ORDER BY l.id DESC',batch))
+            for line in result:
+                returned=self.connection.execute('SELECT COALESCE(SUM(l.quantity),0),COALESCE(SUM(l.credit_cents),0) FROM customer_return_lines l JOIN customer_returns r ON r.id=l.return_id WHERE l.sale_line_id=? AND r.cancelled_at IS NULL',(line['id'],)).fetchone()
+                line['original_quantity']=line['quantity'];line['returned_quantity']=returned[0]
+                line['quantity']-=returned[0];line['line_total_cents']-=returned[1]
         return result
 
     def shipping_cities(self):
@@ -341,5 +390,5 @@ class SalesRepository:
     def home_summary(self,today):
         sales=self.list_sales()
         monthly=[s for s in sales if today.replace(day=1).isoformat()<=s['sold_on']<=today.isoformat()]
-        pending=[s for s in sales if not s['received']]
-        return dict(month_subtotal_cents=sum(s['subtotal_cents'] for s in monthly),month_shipping_cents=sum(s['shipping_charged_cents'] for s in monthly),pending_total_cents=sum(s['total_cents'] for s in pending),pending_count=len(pending),recent_sales=sales[:3])
+        pending=[s for s in sales if s['pending_cents']>0]
+        return dict(month_subtotal_cents=sum(s['subtotal_cents'] for s in monthly),month_shipping_cents=sum(s['shipping_charged_cents'] for s in monthly),pending_total_cents=sum(s['pending_cents'] for s in pending),pending_count=len(pending),recent_sales=sales[:3])

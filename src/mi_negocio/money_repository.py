@@ -112,8 +112,11 @@ class MoneyRepository:
         def add(origin,key,on,account,delta,concept,kind='',detail=''):
             rows.append(dict(origin=origin,source_id=key,date=str(on),account_id=account,delta=delta,concept=concept,kind=kind,detail=detail))
         for r in self.connection.execute('''SELECT s.*,r.received_on,r.account_id,r.commission_cents actual FROM sales s JOIN receipts r ON r.sale_id=s.id WHERE s.cancelled_at IS NULL'''):
-            add('sale',r['id'],r['received_on'],r['account_id'],r['total_cents']-r['actual']-deducted(r),'Cobro · '+r['customer_name'],detail='Comisión descontada: '+str(r['actual']))
-            if deducted(r):add('sale',r['id'],r['received_on'],ACCOUNT_ID,deducted(r),'Retención de renta · Venta '+str(r['id']),kind='withholding')
+            collection=self.connection.execute('SELECT * FROM sale_collection_amounts WHERE sale_id=?',(r['id'],)).fetchone()
+            gross=collection['gross_cents'] if collection else r['total_cents']
+            retained=collection['withholding_cents'] if collection else deducted(r)
+            add('sale',r['id'],r['received_on'],r['account_id'],gross-r['actual']-retained,'Cobro · '+r['customer_name'],detail='Comisión descontada: '+str(r['actual']))
+            if retained:add('sale',r['id'],r['received_on'],ACCOUNT_ID,retained,'Retención de renta · Venta '+str(r['id']),kind='withholding')
         for r in self.connection.execute('''SELECT s.id,s.shipping_cost_cents,p.* FROM sales s JOIN shipping_payments p ON p.sale_id=s.id WHERE s.cancelled_at IS NULL AND s.shipping_enabled=1'''):
             account=r['account_id']
             card=self.connection.execute('SELECT id FROM credit_cards WHERE account_id=?',(account,)).fetchone()
@@ -129,6 +132,10 @@ class MoneyRepository:
             if r['to_account']:add('money',r['id'],r['occurred_on'],r['to_account'],r['amount_cents'],r['concept'],r['kind'])
         for r in self.connection.execute('''SELECT e.*,c.account_id FROM credit_card_charges e JOIN credit_cards c ON c.id=e.card_id WHERE e.cancelled_at IS NULL'''):
             add('card',r['card_id'],r['charged_on'],r['account_id'],-r['interest_cents']-r['fee_cents'],'Intereses y cargos de tarjeta',detail=r['note'])
+        for r in self.connection.execute('SELECT * FROM customer_returns WHERE refunded_on IS NOT NULL'):
+            add('customer_return',r['id'],r['refunded_on'],r['account_id'],-r['refund_cents'],f"Reembolso · Devolución #{r['id']} · Venta #{r['sale_id']}",kind='customer_refund')
+        for r in self.connection.execute('SELECT * FROM customer_returns WHERE recovered_on IS NOT NULL'):
+            add('customer_return',r['id'],r['recovered_on'],r['recovery_account_id'],r['recovery_due_cents'],f"Recuperación · Devolución anulada #{r['id']} · Venta #{r['sale_id']}",kind='customer_recovery')
         names={a['id']:a for a in self._accounts()}
         for r in rows:
             a=names.get(r['account_id'],{})
