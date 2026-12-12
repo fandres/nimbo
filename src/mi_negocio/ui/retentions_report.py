@@ -22,8 +22,9 @@ def build_retentions_report(groups,filters):
         if g['note']:body.append('<tr><td colspan="5" class="muted">Nota: '+escape(g['note'])+'</td></tr>')
         for sale in g['sales']:
             treatment=('Informativa histórica' if not sale['withholding_deducted'] else
-                       'Registrada al cobrar' if sale['received'] else 'Pendiente de cobro')
-            values=[date.fromisoformat(sale['sold_on']).strftime('%d/%m/%Y'),
+                       'Registrada al cobrar' if sale.get('paid_withholding_cents',0) else 'Pendiente de cobro')
+            dates=sale.get('retention_collection_dates') or [sale['sold_on']]
+            values=['<br>'.join(date.fromisoformat(day).strftime('%d/%m/%Y') for day in sorted(set(dates))),
                     escape(sale['customer_name'])+'<br>'+escape(sale['customer_identification'] or 'Sin documento'),
                     escape(sale['customer_email'] or 'Sin correo'),
                     escape(sale['invoice_ref'] or 'Sin factura')+'<br>Venta #'+str(sale['id']),
@@ -41,13 +42,14 @@ def build_retentions_report(groups,filters):
     </style></head><body><h1>Nimbo · Retenciones y certificados</h1>
     <p>{metadata}<br><span class="muted">Generado: {datetime.now():%d/%m/%Y %H:%M} · COP</span></p>
     <table width="100%" cellspacing="0" cellpadding="8"><tr>
-    <td class="metric" style="color:#162e50" bgcolor="#f6f8fd">Retenciones de ventas del período<br><b>{format_cop(total)}</b></td>
+    <td class="metric" style="color:#162e50" bgcolor="#f6f8fd">Retenciones del período<br><b>{format_cop(total)}</b></td>
     <td class="metric" style="color:#127143" bgcolor="#f6f8fd">Registradas en la cuenta al cobrar<br><b>{format_cop(booked)}</b></td>
     <td class="metric" style="color:#2445b8" bgcolor="#f6f8fd">Históricas informativas<br><b>{format_cop(historical)}</b></td>
     <td class="metric" style="color:#925900" bgcolor="#f6f8fd">Certificados sin recibir<br><b>{pending}</b></td>
     </tr></table>
     <p class="muted">Solo ventas vigentes con retención. Valores calculados por Nimbo al 2,5 % del total de cada venta marcada,
-    incluido el envío cobrado. La primera cifra incluye ventas pendientes de cobro y retenciones históricas informativas;
+    incluido el envío cobrado. Los abonos se agrupan por fecha de cobro y año del pago.
+    Las ventas sin cobros y las retenciones históricas informativas se incluyen por fecha de venta;
     no representa saldo disponible ni confirma el importe de un certificado.<br>
     Los importes y facturas corresponden al período filtrado. El estado del certificado corresponde al cliente y año completo.
     Una búsqueda selecciona el grupo completo del cliente/año dentro del período. Este informe no sustituye el certificado.</p>
@@ -56,9 +58,9 @@ def build_retentions_report(groups,filters):
     <th width="8%">Año</th><th width="40%">Cliente / identificación</th><th width="10%">Ventas</th>
     <th width="25%">Certificado anual</th><th width="17%">Retención del período</th>
     </tr></thead>{''.join(body)}</table>
-    <h2>Facturas del período</h2>
+    <h2>Facturas relacionadas</h2>
     <table width="100%" cellspacing="0" cellpadding="6"><thead><tr>
-    <th width="10%">Fecha</th><th width="21%">Cliente / identificación</th><th width="22%">Correo</th>
+    <th width="10%">Cobro / venta sin cobro</th><th width="21%">Cliente / identificación</th><th width="22%">Correo</th>
     <th width="10%">Factura</th><th width="12%">Venta · COP</th><th width="12%">Retención · COP</th><th width="13%">Tratamiento</th>
     </tr></thead>{''.join(detail)}</table>
     <p class="muted">Sin identificación, se agrupa por nombre normalizado. Completa la cédula o NIT en la venta para distinguir personas con nombres iguales.

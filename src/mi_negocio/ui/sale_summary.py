@@ -10,10 +10,10 @@ class SaleSummary(QWidget):
         super().__init__(parent)
         root=QVBoxLayout(self);root.setContentsMargins(0,0,0,0);root.setSpacing(3)
         cards=QVBoxLayout() if vertical else QHBoxLayout();cards.setSpacing(8);root.addLayout(cards)
-        self.values=[];self.details=[]
+        self.values=[];self.details=[];self.headings=[]
         for title,name in [('Total al cliente','chargeSummary'),('Comisión y envío','expenseSummary'),('Te queda después','netSummary')]:
             frame=QFrame();frame.setObjectName('' if vertical else name);body=QVBoxLayout(frame);body.setContentsMargins(10,3,10,3);body.setSpacing(2)
-            heading=QVBoxLayout() if vertical and not self.values else QHBoxLayout();heading.addWidget(note(title,'fieldHeading'));value=note('—','summaryAmount');heading.addWidget(value);body.addLayout(heading)
+            heading=QVBoxLayout() if vertical and not self.values else QHBoxLayout();caption=note(title,'fieldHeading');self.headings.append(caption);heading.addWidget(caption);value=note('—','summaryAmount');heading.addWidget(value);body.addLayout(heading)
             detail=note('Sin calcular');body.addWidget(detail);cards.addWidget(frame,1);self.values.append(value);self.details.append(detail)
             if vertical:detail.hide()
         if vertical:

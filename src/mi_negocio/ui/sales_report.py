@@ -16,11 +16,13 @@ def build_sales_report(rows, filters):
     metadata = filter_description(filters)
     body = []
     for row in rows:
-        state = 'Anulada' if row['cancelled_at'] else 'Dinero por recuperar' if row.get('recovery_pending_cents') else 'Saldada por devolución' if row.get('settled_by_return') else 'Recibido' if row['received'] else 'Por cobrar'
+        state = 'Anulada' if row['cancelled_at'] else 'Dinero por recuperar' if row.get('recovery_pending_cents') else 'Saldada por devolución' if row.get('settled_by_return') else 'Recibido parcialmente' if row.get('partial') else 'Recibido' if row['received'] else 'Por cobrar'
         customer = '<b>' + escape(row['customer_name'] or 'Sin nombre') + '</b>'
         customer += '<br><span style="color:#64748b">Cédula / NIT: ' + escape(row['customer_identification'] or 'Sin registrar') + '</span>'
         payment = escape(row['method_name']) + '<br>' + escape(row['account_name'])
         amount = format_cop(row['total_cents'])
+        if row.get('partial'):
+            amount += '<br>Abonado: '+format_cop(row['collected_cents'])+'<br>Pendiente: '+format_cop(row['pending_cents'])
         if row.get('return_credit_cents'):
             amount += '<br><span class="muted">Original: '+format_cop(row['original_total_cents'])+' · Devoluciones: '+format_cop(row['return_credit_cents'])+'</span>'
         if row.get('recovery_pending_cents'):
@@ -41,7 +43,7 @@ def build_sales_report(rows, filters):
         .metric b {{ font-size:18pt; }}
         th {{ background-color:#f4f6fb; }} td {{ border-bottom:1px solid #e3e8f0; }}
         .muted {{ color:#64748b; }}
-        </style></head><body>
+        </style></head><body><p class="muted">Cobros acumulados de estas ventas, seleccionadas por fecha de venta. Para ingresos por fecha de cada abono, consulta Dinero.</p>
         <h1>Nimbo · Informe de ventas</h1><p>{metadata}<br>
         <span class="muted">Generado: {datetime.now():%d/%m/%Y %H:%M} · Moneda: COP</span></p>
         <table width="100%" cellspacing="0" cellpadding="9"><tr>

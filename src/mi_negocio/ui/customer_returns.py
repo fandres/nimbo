@@ -71,8 +71,8 @@ class ReturnDialog(QDialog):
         self.save.setEnabled(False);self.error.setText('')
         try:
             quote=self.repo.quote(self.sale_id,self.selections(),self.returned_on.date().toPython())
-            label='A reembolsar' if quote['preview']['receipt'] else 'Descuento del saldo por cobrar'
-            self.summary.setText(f"Valor de los productos: {format_cop(quote['gross_cents'])}\n{label}: {format_cop(quote['credit_cents'])}\nParte no reembolsada: {format_cop(quote['gross_cents']-quote['credit_cents'])}")
+            discount=min(quote['credit_cents'],quote['preview']['collection_state']['collection_pending_cents'])
+            self.summary.setText(f"Valor de los productos: {format_cop(quote['gross_cents'])}\nDescuento del saldo por cobrar: {format_cop(discount)}\nA reembolsar: {format_cop(quote['credit_cents']-discount)}\nParte no reembolsada: {format_cop(quote['gross_cents']-quote['credit_cents'])}")
             self.save.setEnabled(bool(self.reason.toPlainText().strip()))
         except StorageError as exc:self.summary.setText(str(exc))
     def persist(self):

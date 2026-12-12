@@ -15,7 +15,7 @@ import zipfile
 from .version import VERSION
 from .storage import StorageError
 
-SCHEMA_VERSION = 34
+SCHEMA_VERSION = 36
 MAX_FILE = 2 * 1024**3
 MAX_TOTAL = 8 * 1024**3
 MAX_ENTRIES = 100000
@@ -90,12 +90,15 @@ def check_database(path):
         if version>=28:
             tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             for table,columns in expected_schema().items():
+                if version<36 and table.startswith('monthly_expense_'):continue
                 if version<34 and table=='inventory_minimums':continue
                 # Schema 29 only adds these independent draft tables.
                 if version==28 and table in ('quick_entries','quick_entry_settings'):continue
                 if version<30 and table in ('contacts','contact_sales','contact_purchases'):continue
                 if version<31 and table=='inventory_outflows':continue
+                if version<35 and table in ('sale_payments','sale_payment_terms'):continue
                 if version<32 and table in ('return_policy','sale_return_policies','sale_collection_amounts','customer_returns','customer_return_lines'):continue
+                if version<35 and table=='customer_returns':columns={k:v for k,v in columns.items() if k!='recovery_debt_cents'}
                 if version<33 and table=='customer_returns':columns={k:v for k,v in columns.items() if k not in ('cancelled_at','cancelled_on','cancellation_reason','recovery_due_cents','recovered_on','recovery_account_id')}
                 actual={c[1]:c[2].upper() for c in db.execute('PRAGMA table_info("'+table+'")')}
                 if table not in tables or any(actual.get(name)!=kind for name,kind in columns.items()):

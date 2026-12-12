@@ -4,6 +4,7 @@ from .storage import StorageError, operation
 from .withholding import ACCOUNT_ID, ACCOUNT_NAME, deducted
 from .sales import check_cents, MAX_CENTS
 from .expenses import valid_day
+from .reconciliation import review
 from .expenses_repository import timestamp, payload
 
 KINDS={'transfer':'Transferencia entre cuentas','contribution':'Aporte del propietario',
@@ -109,14 +110,13 @@ class MoneyRepository:
 
     def _movements(self):
         rows=[]
-        def add(origin,key,on,account,delta,concept,kind='',detail=''):
+        def add(origin,key,on,account,delta,concept,kind='',detail='',payment_id=None):
             rows.append(dict(origin=origin,source_id=key,date=str(on),account_id=account,delta=delta,concept=concept,kind=kind,detail=detail))
-        for r in self.connection.execute('''SELECT s.*,r.received_on,r.account_id,r.commission_cents actual FROM sales s JOIN receipts r ON r.sale_id=s.id WHERE s.cancelled_at IS NULL'''):
-            collection=self.connection.execute('SELECT * FROM sale_collection_amounts WHERE sale_id=?',(r['id'],)).fetchone()
-            gross=collection['gross_cents'] if collection else r['total_cents']
-            retained=collection['withholding_cents'] if collection else deducted(r)
-            add('sale',r['id'],r['received_on'],r['account_id'],gross-r['actual']-retained,'Cobro · '+r['customer_name'],detail='Comisión descontada: '+str(r['actual']))
-            if retained:add('sale',r['id'],r['received_on'],ACCOUNT_ID,retained,'Retención de renta · Venta '+str(r['id']),kind='withholding')
+            if payment_id is not None:rows[-1]['payment_id']=payment_id
+        for r in self.connection.execute("""SELECT s.customer_name,p.* FROM sales s JOIN sale_payments p ON p.sale_id=s.id WHERE s.cancelled_at IS NULL AND p.cancelled_at IS NULL"""):
+            gross=r['amount_cents'];retained=r['withholding_cents']
+            add('sale',r['sale_id'],r['received_on'],r['account_id'],gross-r['commission_cents']-retained,'Cobro · '+r['customer_name'],payment_id=r['id'],detail='Abono #'+str(r['id'])+' · Comisión descontada: '+str(r['commission_cents']))
+            if retained:add('sale',r['sale_id'],r['received_on'],ACCOUNT_ID,retained,'Retención de renta · Venta '+str(r['sale_id']),kind='withholding')
         for r in self.connection.execute('''SELECT s.id,s.shipping_cost_cents,p.* FROM sales s JOIN shipping_payments p ON p.sale_id=s.id WHERE s.cancelled_at IS NULL AND s.shipping_enabled=1'''):
             account=r['account_id']
             card=self.connection.execute('SELECT id FROM credit_cards WHERE account_id=?',(account,)).fetchone()
@@ -125,7 +125,7 @@ class MoneyRepository:
         for r in self.connection.execute('SELECT * FROM expenses WHERE paid_on IS NOT NULL AND cancelled_at IS NULL'):
             add('expense',r['id'],r['paid_on'],r['account_id'],-r['amount_cents'],r['concept'])
         for r in self.connection.execute('SELECT p.*,l.name FROM loan_payments p JOIN loans l ON l.id=p.loan_id WHERE p.cancelled_at IS NULL'):
-            add('loan',r['loan_id'],r['paid_on'],r['account_id'],-r['capital_cents']-r['interest_cents'],'Cuota · '+r['name'],detail=f"Capital {r['capital_cents']} · Intereses {r['interest_cents']}")
+            add('loan',r['loan_id'],r['paid_on'],r['account_id'],-r['capital_cents']-r['interest_cents'],'Cuota · '+r['name'],payment_id=r['id'],detail=f"Capital {r['capital_cents']} · Intereses {r['interest_cents']}")
         for r in self.connection.execute('''SELECT m.* FROM money_entries m LEFT JOIN purchases p ON p.id=m.purchase_id
             WHERE m.cancelled_at IS NULL AND (m.purchase_id IS NULL OR p.cancelled_at IS NULL)'''):
             if r['from_account']:add('money',r['id'],r['occurred_on'],r['from_account'],-r['amount_cents'],r['concept'],r['kind'])
@@ -158,6 +158,29 @@ class MoneyRepository:
 
     def balances(self,as_of=None):
         with operation(self.connection):return self._balances(as_of or date.today())
+
+    def reconciliation(self, account_id, end):
+        valid_day(end, 'Fecha de corte')
+        with operation(self.connection):
+            account = self._account(account_id, False)
+            return review(account, end, self._movements(), self.history('reconciliation', account_id))
+
+    def save_reconciliation(self, view, actual, checked, note):
+        if type(actual) is not int or abs(actual) > MAX_CENTS:
+            raise StorageError('Escribe el saldo real en pesos.')
+        with operation(self.connection):
+            current = self.reconciliation(view['account_id'], view['end'])
+            if any(view[k] != current[k] for k in ('signature', 'revision')):
+                raise StorageError('Los datos cambiaron. Actualiza la conciliación y revisa los movimientos.')
+            if current['kind'] == 'cash' and actual < 0:
+                raise StorageError('El efectivo contado no puede ser negativo.')
+            indexes = set(range(len(current['rows'])))
+            if not checked <= indexes:
+                raise StorageError('Revisa los movimientos seleccionados.')
+            data = dict(cutoff=str(view['end']), signature=current['signature'],
+                        balance=current['balance'], actual=actual, note=note.strip(),
+                        pending=sorted(indexes - checked))
+            self._audit('reconciliation', current['account_id'], 'Conciliación', data)
 
     def snapshot(self,account_id,end):
         # Read-only and safe to call inside reconciliation's write transaction.

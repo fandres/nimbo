@@ -20,8 +20,13 @@ def preview(repo,key):
         row=repo.get(key)
         receipt=repo.connection.execute('SELECT * FROM receipts WHERE sale_id=?',(row['sale_id'],)).fetchone()
         revision=repo.connection.execute('SELECT revision FROM inventory_state WHERE id=1').fetchone()[0]
-        due=row['refund_cents'] if row['refunded_on'] else row['credit_cents'] if not row['refund_cents'] and receipt else 0
-        return dict(row=row,receipt=dict(receipt) if receipt else None,revision=revision,recovery_due_cents=due)
+        from .sale_payments import financials
+        sale=dict(repo.connection.execute('SELECT * FROM sales WHERE id=?',(row['sale_id'],)).fetchone())
+        state=financials(repo.connection,sale)
+        paid_before=sum(p['amount_cents'] for p in state['payments'] if (row['refund_cents']>0 if p['request_payload']=='legacy' else p['created_at']<=row['created_at']))
+        debt=row['credit_cents']-row['refund_cents'] if not paid_before and state['payments'] and not state['collection_pending_cents'] else 0
+        due=(row['refund_cents'] if row['refunded_on'] else 0)+debt
+        return dict(row=row,receipt=dict(receipt) if receipt else None,revision=revision,recovery_due_cents=due,recovery_debt_cents=debt,collection_state=state)
 
 
 def cancel(repo,key,on,reason,expected=None):
@@ -45,8 +50,8 @@ def cancel(repo,key,on,reason,expected=None):
             ledger.cancel_customer_return(row['sale_id'],line['id'],line['product_id'],line['disposition']=='available')
             move(c,line['product_id'],-line['quantity'] if line['disposition']=='available' else 0,
                  f"customer-return-cancel:{line['id']}",'customer_return_cancellation',f'Anulación de devolución #{key}: '+reason.strip())
-        c.execute('UPDATE customer_returns SET cancelled_at=?,cancelled_on=?,cancellation_reason=?,recovery_due_cents=? WHERE id=?',
-                  (datetime.now(timezone.utc).isoformat(),str(on),reason.strip(),state['recovery_due_cents'],key))
+        c.execute('UPDATE customer_returns SET cancelled_at=?,cancelled_on=?,cancellation_reason=?,recovery_due_cents=?,recovery_debt_cents=? WHERE id=?',
+                  (datetime.now(timezone.utc).isoformat(),str(on),reason.strip(),state['recovery_due_cents'],state['recovery_debt_cents'],key))
         return repo.get(key)
 
 

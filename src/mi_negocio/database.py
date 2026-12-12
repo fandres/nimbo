@@ -81,9 +81,9 @@ def open_database(path: Path):
         connection.execute('PRAGMA foreign_keys=ON')
         connection.create_function('casefold',1,str.casefold,deterministic=True)
         version = connection.execute('PRAGMA user_version').fetchone()[0]
-        if version > 34:
+        if version > 36:
             raise StorageError('Esta base pertenece a una versión más reciente. Actualiza la aplicación.')
-        if version < 34:
+        if version < 36:
             if existing_data:
                 backup_database(connection,path)
             # One outer transaction covers every migration, including old catalog schemas.
@@ -211,6 +211,12 @@ def open_database(path: Path):
                 if connection.execute('PRAGMA user_version').fetchone()[0] == 33:
                     connection.execute("CREATE TABLE IF NOT EXISTS inventory_minimums(product_id INTEGER PRIMARY KEY REFERENCES products(id), minimum_quantity INTEGER NOT NULL CHECK(typeof(minimum_quantity)='integer' AND minimum_quantity BETWEEN 0 AND 999999999))")
                     connection.execute('PRAGMA user_version=34')
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 34:
+                    from .sale_payments import migrate_payments
+                    migrate_payments(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 35:
+                    from .monthly_expenses import migrate_monthly
+                    migrate_monthly(connection)
         connection.execute('SELECT id,code FROM products LIMIT 0')
         return connection
     except (OSError, sqlite3.Error, StorageError) as error:

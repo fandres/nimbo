@@ -116,6 +116,7 @@ class SalesFilter:
     has_withholding: bool | None = None
     cancelled: bool | None = False
     vat_enabled: bool | None = None
+    partial: bool | None = None
 
 
 def calculate_totals(lines, shipping_charged_cents, shipping_cost_cents, rate_percent, fixed_cents, *, vat_enabled=False, vat_rate=Decimal('19'), vat_included=False) -> Totals:

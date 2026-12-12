@@ -202,6 +202,8 @@ class SettingsPage(QWidget):
         from .expense_categories import ExpenseCategoriesEditor
         self.expense_categories=ExpenseCategoriesEditor(ExpensesRepository(repository.connection))
         tabs.addTab(self.expense_categories,'Gastos');self.expense_categories.changed.connect(self.settings_changed.emit)
+        from .monthly_expense_settings import MonthlyExpenseSettings
+        self.monthly_expenses=MonthlyExpenseSettings(repository.connection);tabs.addTab(self.monthly_expenses,'Gastos del mes');self.monthly_expenses.changed.connect(self.settings_changed.emit)
         from ..credit_cards import CreditCardsRepository
         from .credit_card_dialogs import CardSettingsWidget
         self.card_settings=CardSettingsWidget(CreditCardsRepository(repository.connection))
@@ -219,7 +221,7 @@ class SettingsPage(QWidget):
         for group,titles in [
             ('General',['Mi negocio','Visualización','Ingreso rápido','Copias de seguridad']),
             ('Ventas y compras',['Ventas','Costos de compras','IVA','Inventario','Transportadoras']),
-            ('Dinero y gastos',['Cuentas','Formas de pago','Dinero / tarjetas','Gastos']),
+            ('Dinero y gastos',['Cuentas','Formas de pago','Dinero / tarjetas','Gastos','Gastos del mes']),
         ]:
             sections=QTabWidget();sections.setAccessibleName('Ajustes de '+group)
             for title in titles:

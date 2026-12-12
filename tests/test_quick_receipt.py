@@ -48,11 +48,12 @@ def test_quick_dialog_confirms_without_opening_detail(qtbot,setup):
     method=settings.list_methods()[2]
     dialog.method.setCurrentIndex(dialog.method.findData(method.id))
     dialog.account.setCurrentIndex(dialog.account.findData(2))
-    assert money_text(dialog.commission.text())==125900
-    assert '8.491,00' in dialog.summary.text()
+    assert money_text(dialog.commission.text())==sale['commission_cents']
+    assert '9.750,00' in dialog.summary.text()
     dialog.persist()
     assert sales.get(sale['id'])['received']
-    assert sales.get(sale['id'])['method_id']==method.id
+    assert sales.get(sale['id'])['method_id']==sale['method_id']
+    assert sales.payment_history(sale['id'])[-1]['method_id']==method.id
 
 def money_text(text):
     from mi_negocio.sales import money

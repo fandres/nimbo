@@ -119,9 +119,19 @@ class ExpensesRepository:
             FROM sales s LEFT JOIN receipts r ON r.sale_id=s.id LEFT JOIN shipping_payments p ON p.sale_id=s.id
             LEFT JOIN accounts a ON a.id=r.account_id LEFT JOIN accounts b ON b.id=p.account_id'''
         for r in self.connection.execute(query):
-            commission=r['real_commission'] if r['received_on'] else r['commission_cents']
+            payments=self.connection.execute('SELECT p.*,a.name account_name FROM sale_payments p JOIN accounts a ON a.id=p.account_id WHERE sale_id=? AND p.cancelled_at IS NULL ORDER BY p.id',(r['id'],)).fetchall()
+            terms=self.connection.execute('SELECT commission_cents FROM sale_payment_terms WHERE sale_id=?',(r['id'],)).fetchone()
+            budget=terms[0] if terms else r['commission_cents']
+            commission=max(0,budget-sum(p['commission_cents'] for p in payments))
+            for p in payments:
+                if p['commission_cents']<=0:continue
+                result.append(dict(id=f"commission:{r['id']}:{p['id']}",origin='sale',source_id=r['id'],method_id=r['method_id'],collection_method_name=p['method_name'],
+                    platform=r['provider'] or r['method_name'],spent_on=r['sold_on'],concept='Comisión · Venta '+(r['invoice_ref'] or str(r['id']))+' · Abono #'+str(p['id']),
+                    category='Comisión de venta',category_key='commission',amount_cents=p['commission_cents'],paid=True,paid_on=p['received_on'],
+                    account_id=p['account_id'],account=p['account_name'],due_on=None,cancelled=bool(r['cancelled_at']),estimated=False,
+                    detail='Automático desde Ventas · '+(r['provider'] or r['method_name'])+' · Cobrado mediante: '+p['method_name'],created_at=p['created_at'],order_id=p['id']))
             for kind,name,value,paid_on,account_id,account in [
-                ('commission','Comisión de venta',commission,r['received_on'],r['receipt_account'],r['receipt_account_name']),
+                ('commission','Comisión de venta',commission,None,r['destination_account_id'],None),
                 ('shipping','Envío de venta',r['shipping_cost_cents'] if r['shipping_enabled'] else 0,r['shipping_paid'],r['shipping_account'],r['shipping_account_name'])]:
                 if value<=0:continue
                 detail='Automático desde Ventas'

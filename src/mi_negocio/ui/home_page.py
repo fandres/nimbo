@@ -200,7 +200,7 @@ class HomePage(QWidget):
         for sale in data['recent']:
             button=HomeAction();button.setObjectName('homeRecent');button.setCursor(Qt.PointingHandCursor)
             row=QHBoxLayout(button);row.setContentsMargins(8,8,8,8)
-            values=[sale['sold_on'],'Venta '+(sale['invoice_ref'] or '#'+str(sale['id'])),sale['method_name'],'Por recuperar' if sale.get('recovery_pending_cents') else 'Saldada por devolución' if sale.get('settled_by_return') else 'Recibido' if sale['received'] else 'Pendiente',format_cop(sale['total_cents'])]
+            values=[sale['sold_on'],'Venta '+(sale['invoice_ref'] or '#'+str(sale['id'])),sale['method_name'],'Por recuperar' if sale.get('recovery_pending_cents') else 'Saldada por devolución' if sale.get('settled_by_return') else 'Recibido parcialmente' if sale.get('partial') else 'Recibido' if sale['received'] else 'Pendiente',format_cop(sale['total_cents'])]
             for i,text in enumerate(values):
                 cell=label(text);cell.setAttribute(Qt.WA_TransparentForMouseEvents);row.addWidget(cell,1 if i in (1,2) else 0)
                 if i==3:cell.setStyleSheet('color:'+('#137844' if sale['received'] and not sale.get('recovery_pending_cents') else '#975d00')+';background:'+('#ddf5e8' if sale['received'] and not sale.get('recovery_pending_cents') else '#fff0cd')+';border-radius:9px;padding:4px 8px;')

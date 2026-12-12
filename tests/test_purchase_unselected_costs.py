@@ -83,3 +83,22 @@ def test_last_recorded_cost_moved_to_another_category_clears_original(qtbot,tmp_
     assert d.draft().cost_states['taxes']=='unselected'
     assert d.draft().cost_states['importation']=='recorded'
     cat.close()
+
+
+def test_opening_cost_from_table_focuses_amount(qtbot,tmp_path):
+    from PySide6.QtCore import Qt
+
+    cat,repo,d=setup_dialog(qtbot,tmp_path)
+    editor=d.cost_editor
+    d.show()
+    for costs in ((),(PurchaseCostInput('international_shipping','',19000),)):
+        editor.set_costs(costs)
+        row=editor.row_categories.index('international_shipping')
+        pos=editor.table.visualItemRect(editor.table.item(row,1)).center()
+        qtbot.mouseClick(editor.table.viewport(),Qt.LeftButton,pos=pos)
+        qtbot.mouseDClick(editor.table.viewport(),Qt.LeftButton,pos=pos)
+        assert editor.dialog is not None and editor.dialog.isVisible()
+        assert editor.dialog.category.currentData()=='international_shipping'
+        qtbot.waitUntil(editor.dialog.amount.hasFocus)
+        editor.dialog.reject()
+    cat.close()

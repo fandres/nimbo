@@ -214,7 +214,7 @@ class PurchaseCostEditor(QWidget):
     def edit_selected(self,*args):
         row=selected_row(self.table)
         if 0<=row<len(self.row_costs):
-            self.open_editor(self.row_costs[row])
+            self.open_editor(self.row_costs[row], focus_amount=True)
             if self.row_costs[row] is None:
                 self.dialog.category.setCurrentIndex(self.dialog.category.findData(self.row_categories[row]))
 
@@ -237,7 +237,7 @@ class PurchaseCostEditor(QWidget):
         target=self.progress.editors[category]
         target.setCurrentIndex(target.findData('recorded'))
 
-    def open_editor(self,index=None):
+    def open_editor(self,index=None,*,focus_amount=False):
         if self.dialog and self.dialog.isVisible(): self.dialog.raise_(); return
         self.dialog=CostDialog(self._costs[index] if index is not None else None,self,categories=self.categories)
         dialog=self.dialog
@@ -255,4 +255,7 @@ class PurchaseCostEditor(QWidget):
             if previous:self._clear_empty_registered(previous)
             self._record_cost(dialog.result_cost.category)
             self.refresh()
-        dialog.accepted.connect(applied); dialog.show()
+        dialog.accepted.connect(applied)
+        if focus_amount:
+            dialog.amount.setFocus(Qt.OtherFocusReason)
+        dialog.show()

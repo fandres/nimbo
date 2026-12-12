@@ -33,8 +33,10 @@ def test_purchase_sale_correction_backup_restore_preserves_values_and_documents(
     sale = sales.create(SaleDraft(date.today(), 'VENTA-1', (SaleLineInput(product.id, 2, 20000),),
         method.id, 1, customer_name='Cliente'), request_id='sale', expected_method=method,
         receipt=ReceiptInput(date.today(), 1, 500))
+    sales.cancel_payment(sales.payment_history(sale['id'])[-1]['id'],'Corregir captura')
     sales.save_detail(sale['id'], invoice_ref='VENTA-1', has_withholding=False, tracking_number='',
         lines=(SaleLineInput(product.id, 1, 20000),))
+    sales.confirm_receipt(sale['id'],ReceiptInput(date.today(),1,500))
     purchase = purchases.get(purchase['id'])
     purchases.update(purchase['id'], replace(draft_from_record(purchase),
         costs=(PurchaseCostInput('international_shipping', '', 6000),)), expected_revision=purchase['revision'])

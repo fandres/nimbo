@@ -42,13 +42,14 @@ class SalesRepository:
             if not sale['cancelled_at']:cancel_sale(self.connection,sale_id)
             # Keep the sequence beyond deleted IDs: inventory and document paths use them.
             self.connection.execute('UPDATE sale_id_sequence SET last_id=MAX(last_id,?) WHERE id=1',(sale_id,))
-            for table in ('sale_collection_amounts','sale_return_policies','receipts','shipping_payments','sale_lines','sale_revisions'):
+            for table in ('sale_payments','sale_payment_terms','sale_collection_amounts','sale_return_policies','receipts','shipping_payments','sale_lines','sale_revisions'):
                 self.connection.execute(f'DELETE FROM {table} WHERE sale_id=?',(sale_id,))
             self.connection.execute("DELETE FROM attachments WHERE owner_kind='sale' AND owner_id=?",(sale_id,))
             self.connection.execute('DELETE FROM sales WHERE id=?',(sale_id,))
 
     def _replace_lines(self, sale, lines):
         guard_returns(self.connection,sale['id'])
+        if sale['receipt']:raise StorageError('La venta tiene cobros registrados; corrígelos antes de cambiar los productos.')
         self._require_permission('edit')
         totals=calculate_totals(lines,sale['shipping_charged_cents'],sale['shipping_cost_cents'],
             Decimal(sale['rate_percent']),sale['fixed_cents'],vat_enabled=bool(sale['vat_enabled']),
@@ -113,6 +114,8 @@ class SalesRepository:
         refund_due=self.connection.execute('SELECT COALESCE(SUM(refund_cents),0) FROM customer_returns WHERE sale_id=? AND (cancelled_at IS NULL OR refunded_on IS NOT NULL)',(key,)).fetchone()[0]
         recovered=self.connection.execute('SELECT COALESCE(SUM(recovery_due_cents),0) FROM customer_returns WHERE sale_id=? AND recovered_on IS NOT NULL',(key,)).fetchone()[0]
         result['net_after_shipping_cents']=result['deposit_cents']-result['shipping_cost_cents']-refund_due+recovered
+        from .sale_payments import financials
+        result.update(financials(self.connection,result))
         return result
 
     def _editable(self, sale_id):
@@ -136,10 +139,12 @@ class SalesRepository:
     def get(self, sale_id):
         with operation(self.connection): return self._get(sale_id)
 
-    def create(self,draft,*,request_id,expected_method,receipt=None,shipping_payment=None,contact_id=None):
+    def create(self,draft,*,request_id,expected_method,receipt=None,shipping_payment=None,contact_id=None,initial_payment_cents=None):
         validate_sale(draft)
+        if initial_payment_cents is not None and receipt is None:raise StorageError('El abono inicial necesita fecha, cuenta y datos del cobro.')
         if not request_id: raise StorageError('Falta el identificador de guardado.')
         payload=json.dumps([asdict(draft),asdict(expected_method),asdict(receipt) if receipt else None,asdict(shipping_payment) if shipping_payment else None],default=str,sort_keys=True)
+        if initial_payment_cents is not None:payload=json.dumps([json.loads(payload),{'initial_payment_cents':initial_payment_cents}],sort_keys=True)
         with operation(self.connection):
             existing=self.connection.execute('SELECT id,request_payload FROM sales WHERE request_id=?',(request_id,)).fetchone()
             if existing:
@@ -185,7 +190,7 @@ class SalesRepository:
             sale_out(self.connection,key,draft.lines)
             self.connection.execute('UPDATE sales SET stock_tracked=(SELECT initialized FROM inventory_state WHERE id=1) WHERE id=?',(key,))
             self._validate_withholding(self._get(key),draft.has_withholding,receipt.commission_cents if receipt else None)
-            if receipt: self._receipt(key,receipt)
+            if receipt: self._receipt(key,receipt,creating=True,amount_cents=initial_payment_cents)
             if shipping_payment: self._shipping(key,shipping_payment)
             from .contacts import ContactsRepository
             ContactsRepository(self.connection).capture('customer',key,dict(name=draft.customer_name,
@@ -200,25 +205,59 @@ class SalesRepository:
         if commission+deducted(proposed)>sale['total_cents']:
             raise StorageError('La comisión y la retención superan el total cobrado.')
 
-    def _receipt(self,key,receipt):
+    def update_commission(self,sale_id,amount_cents,*,expected_sale=None):
+        with operation(self.connection):
+            self._require_permission('edit');sale=self._editable(sale_id)
+            guard_returns(self.connection,sale_id)
+            if expected_sale is not None and sale!=expected_sale:raise StorageError('La venta cambió. Vuelve a abrir para revisar los datos.')
+            if sale['receipt']:raise StorageError('La comisión está distribuida entre los cobros; corrige primero sus registros.')
+            if type(amount_cents) is not int or amount_cents<0 or amount_cents>sale['total_cents']-deducted(sale):
+                raise StorageError('La comisión no puede superar el total después de la retención.')
+            self.connection.execute('UPDATE sales SET commission_cents=?,rate_percent=0,fixed_cents=? WHERE id=?',(amount_cents,amount_cents,sale_id))
+            after=self._get(sale_id)
+            self.connection.execute('INSERT INTO sale_revisions(sale_id,created_at,before_json,after_json) VALUES(?,?,?,?)',
+                (sale_id,datetime.now(timezone.utc).isoformat(),json.dumps(sale,ensure_ascii=False),json.dumps(after,ensure_ascii=False)))
+            return after
+
+    def payment_history(self,sale_id):
+        from .sale_payments import history
+        with operation(self.connection):return history(self.connection,sale_id)
+
+    def cancel_payment(self,payment_id,reason):
+        from .sale_payments import project
+        if not isinstance(reason,str) or not reason.strip() or len(reason)>2000:raise StorageError('Escribe el motivo de corrección (hasta 2000 caracteres).')
+        with operation(self.connection):
+            self._require_permission('edit')
+            row=self.connection.execute('SELECT * FROM sale_payments WHERE id=?',(payment_id,)).fetchone()
+            if not row:raise StorageError('El abono no existe.')
+            sale=self._editable(row['sale_id']);guard_returns(self.connection,sale['id'])
+            if row['cancelled_at']:raise StorageError('El abono ya fue anulado.')
+            latest=self.connection.execute('SELECT MAX(id) FROM sale_payments WHERE sale_id=? AND cancelled_at IS NULL',(sale['id'],)).fetchone()[0]
+            if latest!=payment_id:raise StorageError('Corrige primero el último abono para conservar el reparto de comisión y retención.')
+            self.connection.execute('UPDATE sale_payments SET cancelled_at=?,cancellation_reason=? WHERE id=?',
+                (datetime.now(timezone.utc).isoformat(),reason.strip(),payment_id))
+            project(self.connection,sale['id'])
+            if len(sale['payments'])==1:self.connection.execute('DELETE FROM sale_payment_terms WHERE sale_id=?',(sale['id'],))
+            after=self._get(sale['id'])
+            self.connection.execute('INSERT INTO sale_revisions(sale_id,created_at,before_json,after_json) VALUES(?,?,?,?)',
+                (sale['id'],datetime.now(timezone.utc).isoformat(),json.dumps(sale,ensure_ascii=False),json.dumps(after,ensure_ascii=False)))
+            return after
+
+    def payment_quote(self,sale_id,amount_cents):
+        from .sale_payments import quote
+        with operation(self.connection):return quote(self.connection,self._editable(sale_id),amount_cents)
+
+    def add_payment(self,sale_id,amount_cents,received_on,account_id,*,request_id,method_id=None,expected_sale=None,commission_total=None):
+        from .sale_payments import add
+        with operation(self.connection):
+            return add(self,sale_id,amount_cents,received_on,account_id,request_id=request_id,method_id=method_id,expected_sale=expected_sale,commission=commission_total)
+
+    def _receipt(self,key,receipt,*,creating=False,amount_cents=None):
+        from .sale_payments import add
         sale=self._editable(key)
-        if sale['receipt']: raise StorageError('Esta venta ya tiene un cobro registrado.')
-        if sale['settled_by_return']:raise StorageError('Esta venta quedó saldada por devolución; no requiere cobro.')
-        check_cents(receipt.commission_cents)
-        if not date.fromisoformat(sale['sold_on'])<=receipt.received_on<=date.today():
-            raise StorageError('La fecha de cobro debe estar entre la venta y hoy.')
-        gross=sale['net_total_cents']; retained=deducted(dict(sale,total_cents=gross))
-        if receipt.commission_cents+retained>gross: raise StorageError('La comisión y la retención superan el total cobrado.')
-        self._account(receipt.account_id)
-        method=self.connection.execute('SELECT account_kind FROM payment_methods WHERE id=?',(sale['method_id'],)).fetchone()
-        if method and method[0]=='bank':
-            account=self.connection.execute('SELECT kind FROM accounts WHERE id=?',(receipt.account_id,)).fetchone()
-            if account[0]!='bank':raise StorageError('Para esta forma de pago elige una cuenta bancaria o billetera.')
-        last_return=self.connection.execute('SELECT MAX(returned_on) FROM customer_returns WHERE sale_id=?',(key,)).fetchone()[0]
-        if last_return and str(receipt.received_on)<last_return:raise StorageError('El cobro debe ser posterior o igual a la devolución que redujo su importe.')
-        self.connection.execute('INSERT INTO receipts VALUES(?,?,?,?)',(key,receipt.received_on.isoformat(),receipt.account_id,receipt.commission_cents))
-        if sale['return_credit_cents']:
-            self.connection.execute('INSERT INTO sale_collection_amounts VALUES(?,?,?)',(key,gross,retained))
+        if not sale['collection_pending_cents']:raise StorageError('Esta venta ya tiene un cobro registrado o quedó saldada por devolución.')
+        return add(self,key,sale['collection_pending_cents'] if amount_cents is None else amount_cents,receipt.received_on,receipt.account_id,
+            request_id=uuid4().hex,commission=receipt.commission_cents if not sale['receipt'] else None,require_permission=not creating)
 
     def _set_payment_method(self,sale,method):
         guard_returns(self.connection,sale['id'])
@@ -285,6 +324,7 @@ class SalesRepository:
                 sale=self._get(sale_id)
             if payment_method is not None:
                 self._set_payment_method(sale,payment_method);sale=self._get(sale_id)
+            if sale['receipt'] and bool(has_withholding)!=bool(sale['has_withholding']):raise StorageError('La venta tiene cobros registrados; no se puede cambiar su retención.')
             self._validate_withholding(sale,has_withholding,receipt.commission_cents if receipt else None)
             self.connection.execute('UPDATE sales SET has_withholding=? WHERE id=?',(int(has_withholding),sale_id))
             if receipt is not None:
@@ -319,8 +359,37 @@ class SalesRepository:
             if self.connection.execute('UPDATE sales SET invoice_ref=? WHERE id=?',(reference.strip(),sale_id)).rowcount!=1:
                 raise StorageError('La venta no existe.')
             if has_withholding is not None:
+                sale=self._get(sale_id)
+                if sale['receipt'] and bool(has_withholding)!=bool(sale['has_withholding']):raise StorageError('La venta tiene cobros registrados; no se puede cambiar su retención.')
                 self._validate_withholding(self._get(sale_id),has_withholding)
                 self.connection.execute('UPDATE sales SET has_withholding=? WHERE id=?',(int(has_withholding),sale_id))
+
+    def register_shipping(self,sale_id,*,charged_cents,cost_cents,carrier_id=None,destination_city='',tracking_number='',expected_sale=None):
+        """Add an omitted shipment without rewriting collections or stock movements."""
+        check_cents(charged_cents);check_cents(cost_cents)
+        with operation(self.connection):
+            self._require_permission('edit');sale=self._editable(sale_id)
+            guard_returns(self.connection,sale_id)
+            if expected_sale is not None and sale!=expected_sale:raise StorageError('La venta cambió. Vuelve a abrir para revisar los datos.')
+            if sale['shipping_enabled']:raise StorageError('Esta venta ya tiene un envío registrado.')
+            carrier_name=''
+            if carrier_id is not None:
+                carrier=self.connection.execute('SELECT name FROM carriers WHERE id=? AND enabled=1',(carrier_id,)).fetchone()
+                if not carrier:raise StorageError('Selecciona una transportadora activa.')
+                carrier_name=carrier['name']
+            total=sale['total_cents']+charged_cents;check_cents(total)
+            # Preserve the agreed commission; only the newly charged shipping adds debt.
+            self.connection.execute('UPDATE sales SET shipping_enabled=1,shipping_charged_cents=?,shipping_cost_cents=?,carrier_id=?,carrier_name=?,destination_city=?,tracking_number=?,total_cents=? WHERE id=?',
+                (charged_cents,cost_cents,carrier_id,carrier_name,destination_city.strip(),tracking_number.strip(),total,sale_id))
+            # Existing deductions remain immutable. The additional retention, when applicable,
+            # is collected from subsequent payments under the same sale retention policy.
+            if charged_cents:
+                extra=deducted(dict(sale,total_cents=total))-deducted(sale)
+                self.connection.execute('UPDATE sale_payment_terms SET withholding_cents=withholding_cents+? WHERE sale_id=?',(extra,sale_id))
+            after=self._get(sale_id)
+            self.connection.execute('INSERT INTO sale_revisions(sale_id,created_at,before_json,after_json) VALUES(?,?,?,?)',
+                (sale_id,datetime.now(timezone.utc).isoformat(),json.dumps(sale,ensure_ascii=False),json.dumps(after,ensure_ascii=False)))
+            return after
 
     def update_tracking(self, sale_id, tracking_number):
         with operation(self.connection):
@@ -334,9 +403,11 @@ class SalesRepository:
         clauses=[]; args=[]
         if filters.cancelled is not None:
             clauses.append('s.cancelled_at IS '+('NOT NULL' if filters.cancelled else 'NULL'))
-        for column,operator,value in [('s.sold_on','>=',filters.start),('s.sold_on','<=',filters.end),('COALESCE(r.account_id,s.destination_account_id)','=',filters.account_id)]:
+        for column,operator,value in [('s.sold_on','>=',filters.start),('s.sold_on','<=',filters.end),('COALESCE(r.account_id,s.destination_account_id)','=',None)]:
             if value is not None:
                 clauses.append(column+operator+'?');args.append(value.isoformat() if isinstance(value,date) else value)
+        if filters.account_id is not None:
+            clauses.append('(s.destination_account_id=? OR EXISTS(SELECT 1 FROM sale_payments sp WHERE sp.sale_id=s.id AND sp.account_id=? AND sp.cancelled_at IS NULL))');args.extend([filters.account_id,filters.account_id])
         if filters.vat_enabled is not None:
             clauses.append('s.vat_enabled=?');args.append(int(filters.vat_enabled))
         if filters.has_withholding is not None:
@@ -350,18 +421,16 @@ class SalesRepository:
         result=[]
         for r in rows:
             item=dict(r,withholding_cents=informative_withholding(r['total_cents']) if r['has_withholding'] else 0)
-            credit=total_credit(self.connection,r['id'])
-            item['original_total_cents']=r['total_cents'];item['return_credit_cents']=credit
-            item['total_cents']-=credit
-            item['settled_by_return']=bool(not item['received'] and credit and item['total_cents']==0)
-            item['recovery_pending_cents']=recovery_pending(self.connection,r['id'])
-            item['pending_cents']=item['recovery_pending_cents'] if item['received'] else item['total_cents']
-            item['received_cents']=item['total_cents']-item['pending_cents']
+            from .sale_payments import financials
+            item.update(financials(self.connection,item))
+            terms=self.connection.execute('SELECT commission_cents FROM sale_payment_terms WHERE sale_id=?',(r['id'],)).fetchone()
+            item['actual_commission_cents']=terms[0] if terms else r['commission_cents']
+            item['original_total_cents']=r['total_cents']
+            item['total_cents']=item['net_total_cents']
+            if filters.partial is not None and bool(item['partial'])!=filters.partial:continue
             if filters.received is False and not item['pending_cents']:continue
             if filters.received is True and (not item['received'] or item['pending_cents']):continue
-            collection=self.connection.execute('SELECT withholding_cents FROM sale_collection_amounts WHERE sale_id=?',(r['id'],)).fetchone()
-            if collection:item['withholding_cents']=collection[0]
-            elif not item['received']:item['withholding_cents']=informative_withholding(item['total_cents']) if item['has_withholding'] else 0
+            item['withholding_cents']=item['paid_withholding_cents'] if item['payments'] and item['withholding_deducted'] else informative_withholding(item['total_cents']) if item['has_withholding'] else 0
             item['vat_cents']-=self.connection.execute('SELECT COALESCE(SUM(vat_cents),0) FROM customer_returns WHERE sale_id=? AND cancelled_at IS NULL',(r['id'],)).fetchone()[0]
             result.append(item)
         return result

@@ -280,7 +280,7 @@ def test_detail_single_save_and_layout(qtbot,tmp_path):
     d.received.setChecked(True);d.shipping_paid.setChecked(True)
     for _ in range(5):QApplication.processEvents()
     assert d.scroll.verticalScrollBar().maximum()==0
-    assert [b.text() for b in d.findChildren(QPushButton) if b.accessibleName()!='Documentos adjuntos']==['Registrar devolución','Ver devoluciones / reembolsos','Editar productos','Anular venta','Eliminar','Historial','Cerrar','Guardar cambios']
+    assert [b.text() for b in d.findChildren(QPushButton) if b.accessibleName()!='Documentos adjuntos']==['Registrar devolución','Ver devoluciones / reembolsos','Editar productos','Registrar abono','Historial de cobros','Registrar envío','Anular venta','Eliminar','Historial','Cerrar','Guardar cambios']
     d.received.setChecked(False);d.shipping_paid.setChecked(False)
     d.customer_email.setText('cliente@example.com')
     d.invoice.setText('FE-EDIT');d.tracking.setText('001234');d.withholding.setChecked(True);d.save.click()

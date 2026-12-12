@@ -90,7 +90,7 @@ class ContactsPage(QWidget):
         self.history.setRowCount(len(self.operations))
         for i,(kind,row,day) in enumerate(self.operations):
             total=row['total_cents'] if kind=='sale' else row['totals']['total_cents']
-            state='Anulada' if row['cancelled_at'] else ('Por recuperar' if row.get('recovery_pending_cents') else 'Saldada por devolución' if row.get('settled_by_return') else 'Recibido' if row['received'] else 'Por cobrar') if kind=='sale' else 'Compra registrada'
+            state='Anulada' if row['cancelled_at'] else ('Por recuperar' if row.get('recovery_pending_cents') else 'Saldada por devolución' if row.get('settled_by_return') else 'Recibido parcialmente' if row.get('partial') else 'Recibido' if row['received'] else 'Por cobrar') if kind=='sale' else 'Compra registrada'
             for j,text in enumerate((day,('Venta' if kind=='sale' else 'Compra')+f" #{row['id']}",format_cop(total),state)):
                 item=QTableWidgetItem(text);item.setToolTip(text);self.history.setItem(i,j,item)
                 if state in ('Por cobrar','Por recuperar'):

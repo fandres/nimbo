@@ -39,6 +39,7 @@ class ExpensesPage(QWidget):
         super().__init__(parent);self.repository=repository;self.settings=settings;self.dialog=None;self.rows=[];self.summary_data={};self.filtered_summary={}
         root=QVBoxLayout(self);root.setContentsMargins(24,18,24,14);root.setSpacing(10)
         header=QHBoxLayout();header.addWidget(note('Gastos','heading'));header.addWidget(note('Controla en qué se va tu dinero.'),1)
+        self.monthly_button=QPushButton('Gastos del mes');header.addWidget(self.monthly_button);self.monthly_button.clicked.connect(self.open_monthly)
         self.quick=quick_button();header.addWidget(self.quick);self.quick.clicked.connect(lambda:self.open_quick())
         self.new_button=QPushButton('+ Nuevo gasto');self.new_button.setObjectName('primary');self.new_button.clicked.connect(self.open_new_expense);header.addWidget(self.new_button);root.addLayout(header)
         self.tabs=QTabWidget();self.tabs.setObjectName('expensesTabs');root.addWidget(self.tabs,1)
@@ -89,7 +90,22 @@ class ExpensesPage(QWidget):
         self.loans.changed.connect(self._saved)
         self.refresh_options();self.refresh();self._tab_changed(0)
 
+    def open_monthly(self):
+        if self.dialog and self.dialog.isVisible():
+            self.dialog.raise_()
+            return
+        from .monthly_expense_dialog import MonthlyExpenseDialog
+        try:
+            self.dialog=MonthlyExpenseDialog(self.repository.connection,self.settings,self.window())
+            self.dialog.saved.connect(self._saved)
+            self.dialog.show()
+        except StorageError as error:
+            self.error.setText(str(error))
+            self.opening_failed.emit(str(error))
+
     def refresh_options(self):
+        from ..monthly_expenses import MonthlyExpenses
+        self.monthly_button.setVisible(MonthlyExpenses(self.repository.connection).enabled())
         try:
             for combo in (self.account,self.category,self.platform):combo.blockSignals(True)
             account,category=self.account.currentData(),self.category.currentData();self.account.clear();self.category.clear()

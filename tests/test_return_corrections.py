@@ -147,7 +147,7 @@ def test_schema32_upgrade_preserves_original_return(ctx,tmp_path):
         row=CustomerReturnsRepository(upgraded.connection).get(ret['id'])
         assert row['credit_cents']==80000 and row['cancelled_at'] is None
         assert row['recovery_due_cents']==0
-        assert upgraded.connection.execute('PRAGMA user_version').fetchone()[0]==34
+        assert upgraded.connection.execute('PRAGMA user_version').fetchone()[0]==36
     finally:upgraded.close()
 
 

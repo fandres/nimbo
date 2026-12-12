@@ -15,6 +15,8 @@ Cada venta nueva conserva la política vigente al registrarla. Los cambios de co
 
 Ejemplo: se devuelve un producto de $100.000 con una política del 80 %. El ajuste es de $80.000 y la parte no reembolsada es $20.000. En una venta todavía no cobrada, esos $80.000 reducen la deuda; el resto sigue pendiente. Si el ajuste deja el saldo en cero, se muestra **Saldada por devolución**, sin crear un cobro ficticio.
 
+Cuando hay abonos, el ajuste reduce primero el saldo por cobrar y solo su exceso genera reembolso. Consulta [Cobros y abonos](cobros-rapidos.md) para el reparto de comisiones y las correcciones.
+
 Las fechas futuras y las fechas fuera del plazo de aceptación no se permiten. Las garantías y las devoluciones a proveedores son funcionalidades distintas, previstas para otra etapa. Esta operación admite productos, no servicios.
 
 ## Reintegrar el dinero

@@ -1,7 +1,7 @@
-Nimbo 0.7.0-rc.2 — segunda candidata a versión estable
+Nimbo 0.8.0-rc.3 — tercera candidata a versión estable
 
 Debian 13 x86-64: da permiso de ejecución al AppImage y ábrelo.
-Sin FUSE: ./Nimbo-0.7.0-rc.2-linux-x86_64.AppImage --appimage-extract-and-run
+Sin FUSE: ./Nimbo-0.8.0-rc.3-linux-x86_64.AppImage --appimage-extract-and-run
 Windows 11 x86-64: extrae TODO el ZIP y abre Nimbo.exe conservando _internal.
 macOS: elige arm64 para Apple Silicon o x86_64 para Intel. Abre el DMG y copia
 Nimbo.app en Aplicaciones. No requiere Python. El paquete usa firma ad-hoc,
@@ -10,13 +10,11 @@ La validación en equipos reales continúa pendiente. No desactives la seguridad
 
 Antes de actualizar: crea un respaldo completo desde Configuración y cierra Nimbo.
 Se conserva la ubicación de datos del usuario (Fandres/MiNegocio). El esquema de la base
-se migra a 34 con copia previa. No abras versiones anteriores sobre la base migrada.
+se migra a 36 con copia previa. No abras versiones anteriores sobre la base migrada.
 No se incluyen datos comerciales ni los registros de la papelería de demostración.
 
-Novedades: alertas opcionales de inventario mínimo, salidas por consumo/uso personal/
-daño/pérdida, devoluciones de clientes y reembolsos, anulación con motivo y
-recuperación explícita de dinero. Consulta NOVEDADES.md para el detalle de cambios,
-correcciones, límites y actualización. Los mínimos empiezan desactivados.
+Puedes registrar abonos y envíos posteriores, completar los gastos del mes
+y conciliar tus cuentas de banco y efectivo. Consulta NOVEDADES.md.
 
 Conserva Documentos junto a la base. Los respaldos integrados incluyen adjuntos.
 El XML se almacena, no se interpreta automáticamente. No emite factura electrónica.

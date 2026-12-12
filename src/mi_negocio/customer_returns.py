@@ -87,8 +87,10 @@ class CustomerReturnsRepository:
                 line['remaining']=line['quantity']-line['returned']
                 lines.append(line)
             paid=self.connection.execute('SELECT * FROM receipts WHERE sale_id=?',(sale_id,)).fetchone()
+            from .sale_payments import financials
+            state=financials(self.connection,sale)
             return dict(sale=sale,days=policy['days'],percent=policy['percent'],deadline=deadline.isoformat(),lines=lines,
-                        receipt=dict(paid) if paid else None,credit_cents=total_credit(self.connection,sale_id))
+                        receipt=dict(paid) if paid else None,collection_state=state,credit_cents=total_credit(self.connection,sale_id))
 
     def _quote(self, preview, selections, returned_on):
         day(returned_on)
@@ -150,7 +152,7 @@ class CustomerReturnsRepository:
                 self.connection.execute('INSERT OR IGNORE INTO sale_collection_amounts VALUES(?,?,?)',(sale_id,preview['sale']['total_cents'],deducted(preview['sale'])))
             credit=sum(l['credit_cents'] for l in lines);vat=sum(l['vat_cents'] for l in lines)
             key=self.connection.execute('''INSERT INTO customer_returns(sale_id,returned_on,reason,days,percent,credit_cents,vat_cents,refund_cents,request_id,request_payload,created_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?)''',(sale_id,returned_on.isoformat(),reason.strip(),preview['days'],preview['percent'],credit,vat,credit if preview['receipt'] else 0,request_id,raw,datetime.now(timezone.utc).isoformat())).lastrowid
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)''',(sale_id,returned_on.isoformat(),reason.strip(),preview['days'],preview['percent'],credit,vat,max(0,credit-preview['collection_state']['collection_pending_cents']),request_id,raw,datetime.now(timezone.utc).isoformat())).lastrowid
             from .inventory_repository import move
             for l in lines:
                 line_id=self.connection.execute('''INSERT INTO customer_return_lines(return_id,sale_line_id,product_id,quantity,disposition,gross_cents,credit_cents,vat_cents,tracked,code,name)

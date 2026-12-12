@@ -37,7 +37,7 @@ def test_migration_preserves_operation_snapshots(tmp_path):
     c.execute('DROP TABLE contact_sales');c.execute('DROP TABLE contact_purchases');c.execute('DROP TABLE contacts')
     c.execute('PRAGMA user_version=29');c.commit();cat.close()
     cat=CatalogRepository(tmp_path/'db')
-    assert cat.connection.execute('PRAGMA user_version').fetchone()[0]==34
+    assert cat.connection.execute('PRAGMA user_version').fetchone()[0]==36
     assert not cat.connection.execute('PRAGMA foreign_key_check').fetchall()
     assert list(tmp_path.glob('db.backup-*'))
     cat.close()
@@ -99,7 +99,7 @@ def test_legacy_backups_and_contact_backup_restore(tmp_path):
     for table in ('contact_sales','contact_purchases','contacts'):cat.connection.execute('DROP TABLE '+table)
     cat.connection.execute('PRAGMA user_version=29');cat.connection.commit();cat.close()
     assert check_database(path)[0]==29
-    cat=CatalogRepository(path);assert cat.connection.execute('PRAGMA user_version').fetchone()[0]==34
+    cat=CatalogRepository(path);assert cat.connection.execute('PRAGMA user_version').fetchone()[0]==36
     cat.close()
 
 

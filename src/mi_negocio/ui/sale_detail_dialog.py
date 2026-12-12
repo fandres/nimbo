@@ -61,6 +61,7 @@ class SaleDetailDialog(QDialog):
         self.invoice_caption=note('Factura electrónica · opcional','fieldHeading');invoice.addWidget(self.invoice_caption)
         self.invoice=QLineEdit(self.sale['invoice_ref']);self.invoice.setPlaceholderText('Ej. FE-123');invoice.addWidget(self.invoice)
         self.withholding=QCheckBox('Se aplicó retención');self.withholding.setChecked(bool(self.sale['has_withholding']))
+        self.recorded_withholding=note('');invoice.addWidget(self.recorded_withholding)
         invoice.addWidget(self.withholding);invoice.addWidget(note('Retención · 2,5 % del total; descontada del depósito.' if self.sale['withholding_deducted'] else 'Histórica informativa · 2,5 % del total.'))
         self.email_caption=note('Correo del cliente · opcional','fieldHeading');invoice.addWidget(self.email_caption)
         self.customer_email=QLineEdit(self.sale['customer_email']);self.customer_email.setPlaceholderText('nombre@correo.com');invoice.addWidget(self.customer_email)
@@ -73,28 +74,37 @@ class SaleDetailDialog(QDialog):
         invoice.addStretch()
         receipt=section('2 · Cobro de la venta')
         self.payment_method=PaymentMethodCombo(settings,self.sale)
-        receipt.addWidget(note('Forma de pago','fieldHeading'));receipt.addWidget(self.payment_method)
+        self.payment_method_caption=note('Forma de pago','fieldHeading');receipt.addWidget(self.payment_method_caption);receipt.addWidget(self.payment_method)
+        self.recorded_receipt=note('');receipt.addWidget(self.recorded_receipt)
         self.received=QCheckBox('Ya recibí el dinero');receipt.addWidget(self.received)
         self.receipt_status=note('');receipt.addWidget(self.receipt_status)
         self.receipt_date=date_edit();self.account=account_combo(settings,self.sale['destination_account_id']);self.commission=amount(self.sale['commission_cents'])
-        receipt_form=QFormLayout();receipt_form.setSpacing(8)
+        receipt_form=QFormLayout();self.receipt_form=receipt_form;receipt_form.setSpacing(8)
         receipt_form.addRow('Recibido el',self.receipt_date);receipt_form.addRow('Cuenta',self.account);receipt_form.addRow('Comisión · COP',self.commission)
-        receipt.addLayout(receipt_form);receipt.addStretch()
+        receipt.addLayout(receipt_form)
+        self.add_payment_button=QPushButton('Registrar abono');self.add_payment_button.setObjectName('primary')
+        self.payment_history_button=QPushButton('Historial de cobros')
+        receipt.addWidget(self.add_payment_button);receipt.addWidget(self.payment_history_button)
+        self.add_payment_button.clicked.connect(self.add_payment)
+        self.payment_history_button.clicked.connect(self.show_payments)
+        receipt.addStretch()
         shipping=section('3 · Envío')
-        shipping.addWidget(note(f'Transportadora: {self.sale["carrier_name"] or "Sin especificar"}\nDestino: {self.sale["destination_city"] or "Sin especificar"}'))
-        shipping.addWidget(note('Guía / tracking · opcional','fieldHeading'))
+        self.shipping_info=note(f'Transportadora: {self.sale["carrier_name"] or "Sin especificar"}\nDestino: {self.sale["destination_city"] or "Sin especificar"}');shipping.addWidget(self.shipping_info)
+        self.recorded_shipping=note('');shipping.addWidget(self.recorded_shipping)
+        self.register_shipping_button=QPushButton('Registrar envío');shipping.addWidget(self.register_shipping_button);self.register_shipping_button.clicked.connect(self.register_shipping)
+        self.tracking_caption=note('Guía / tracking · opcional','fieldHeading');shipping.addWidget(self.tracking_caption)
         self.tracking=QLineEdit(self.sale['tracking_number']);self.tracking.setEnabled(bool(self.sale['shipping_enabled']));shipping.addWidget(self.tracking)
         self.shipping_paid=QCheckBox('Ya pagué el envío');shipping.addWidget(self.shipping_paid)
         self.shipping_date=date_edit();self.shipping_account=account_combo(settings);self.shipping_account.setItemText(0,'Cuenta (opcional)')
         from .sales_widgets import refresh_shipping_accounts
         self.shipping_method=shipping_method_combo()
         self.shipping_method.currentIndexChanged.connect(lambda:refresh_shipping_accounts(settings,self.shipping_account,self.shipping_method))
-        ship_form=QFormLayout();ship_form.setSpacing(6)
+        ship_form=QFormLayout();self.ship_form=ship_form;ship_form.setSpacing(6)
         ship_form.addRow('Forma de pago',self.shipping_method);ship_form.addRow('Pagado el',self.shipping_date);ship_form.addRow('Cuenta opcional',self.shipping_account)
         shipping.addLayout(ship_form);self.shipping_status=note('');shipping.addWidget(self.shipping_status);shipping.addStretch()
         self.summary=SaleSummary();root.addWidget(self.summary)
         self.error=note('','error');self.error.hide();root.addWidget(self.error)
-        footer=QHBoxLayout();footer.addWidget(note('Marca los pagos realizados y guarda todos los cambios juntos.'),1)
+        footer=QHBoxLayout();footer.addWidget(note('Edita los campos disponibles. Los datos registrados se muestran como solo lectura.'),1)
         self.cancel_button=QPushButton('Anular venta');self.cancel_button.setObjectName('removeAction')
         footer.addWidget(self.cancel_button);self.cancel_button.clicked.connect(self.cancel_sale)
         self.delete_button=QPushButton('Eliminar');self.delete_button.setObjectName('removeAction')
@@ -109,6 +119,19 @@ class SaleDetailDialog(QDialog):
         self.shipping_account.currentIndexChanged.connect(self.update_state)
         self.payment_method.currentIndexChanged.connect(self.payment_method_changed)
         self.load_saved_state();self.arrange_sections()
+
+    def refresh_payments(self,*args):
+        self.sale=self.sales.get(self.sale_id);self.load_saved_state();self.saved.emit(self.sale_id)
+
+    def add_payment(self):
+        from .receipt_dialog import ReceiptDialog
+        dialog=ReceiptDialog(self.sale_id,self.settings,self.sales,self,partial=True)
+        dialog.saved.connect(self.refresh_payments);dialog.exec()
+
+    def show_payments(self):
+        from .payment_history import PaymentHistoryDialog
+        dialog=PaymentHistoryDialog(self.sale_id,self.sales,self)
+        dialog.saved.connect(self.refresh_payments);dialog.exec()
 
     def show_returns(self):
         from .customer_returns import ReturnsDialog
@@ -133,6 +156,14 @@ class SaleDetailDialog(QDialog):
                 self.show_returns()
         except StorageError as exc:self.error.setText(str(exc));self.error.show()
 
+    def register_shipping(self):
+        from .sale_shipping_dialog import SaleShippingDialog
+        dialog=SaleShippingDialog(self.sale_id,self.settings,self.sales,self)
+        if dialog.exec():
+            self.sale=self.sales.get(self.sale_id);self.load_saved_state();self.saved.emit(self.sale_id)
+            self.shipping_info.setText(f"Transportadora: {self.sale['carrier_name'] or 'Sin especificar'}\nDestino: {self.sale['destination_city'] or 'Sin especificar'}")
+            self.tracking.setText(self.sale['tracking_number']);self.tracking.setEnabled(True)
+
     def payment_method_changed(self):
         try:
             self.commission.setText(cents_text(self.preview_sale()['commission_cents']))
@@ -149,7 +180,7 @@ class SaleDetailDialog(QDialog):
     def load_saved_state(self):
         r=self.sale['receipt'];p=self.sale['shipping_payment']
         self.payment_method.setEnabled(not r and not self.sale['cancelled_at'] and self.sales.permissions()['edit'])
-        self.received.setChecked(bool(r));self.received.setEnabled(not r)
+        self.received.setChecked(bool(self.sale['received']));self.received.setEnabled(not r)
         if r:
             self.receipt_date.setDate(QDate.fromString(r['received_on'],'yyyy-MM-dd'))
             self.select_account(self.account,r['account_id'],r['account_name'])
@@ -167,7 +198,11 @@ class SaleDetailDialog(QDialog):
         self.cancelled_notice.setVisible(cancelled)
         permissions=self.sales.permissions()
         self.cancel_button.setVisible(not cancelled and permissions['cancel']);self.save.setVisible(not cancelled and permissions['edit'])
-        self.edit_products.setEnabled(not cancelled and permissions['edit'])
+        self.edit_products.setEnabled(not cancelled and permissions['edit'] and not self.sale['receipt'])
+        self.edit_products.setToolTip('Para corregir productos de una venta con cobros, corrige primero los registros en Historial de cobros.' if self.sale['receipt'] else 'Corregir productos, cantidades y precios')
+        self.withholding.setToolTip('La retención de los cobros registrados se conserva en el historial.' if self.sale['receipt'] else '')
+        self.withholding.setEnabled(not cancelled and permissions['edit'] and not self.sale['receipt'])
+        self.add_payment_button.setEnabled(not cancelled and permissions['edit'] and self.sale['collection_pending_cents']>0)
         self.delete_button.setVisible(permissions['delete'])
         if cancelled:
             self.cancelled_notice.setText("ANULADA · Excluida de los totales. Motivo: "+(self.sale["cancellation_reason"] or "Sin especificar"))
@@ -188,6 +223,47 @@ class SaleDetailDialog(QDialog):
             self.shipping_paid.setEnabled(can_pay)
             for widget in (self.shipping_date,self.shipping_method,self.shipping_account):widget.setEnabled(can_pay and self.shipping_paid.isChecked())
             self.save.setText('Guardar pago del envío');self.save.setEnabled(can_pay and self.shipping_paid.isChecked())
+
+        self.update_recorded_presentation()
+
+    def update_recorded_presentation(self):
+        if not hasattr(self,'recorded_shipping'):return
+        sale=self.sale;r=sale['receipt'];p=sale['shipping_payment']
+        can_edit=not sale['cancelled_at'] and self.sales.permissions()['edit']
+        receipt_edit=can_edit and not r and not getattr(self,'has_returns',False)
+        self.payment_method.setVisible(receipt_edit);self.payment_method_caption.setVisible(receipt_edit)
+        self.received.setVisible(receipt_edit)
+        self.receipt_status.setVisible(receipt_edit)
+        self.withholding.setVisible(receipt_edit)
+        self.recorded_withholding.setVisible(not receipt_edit)
+        self.recorded_withholding.setText('Retención registrada · Solo lectura: '+('Sí' if sale['has_withholding'] else 'No'))
+        for field in (self.receipt_date,self.account,self.commission):
+            self.receipt_form.setRowVisible(field,receipt_edit and self.received.isChecked())
+        self.recorded_receipt.setVisible(not receipt_edit)
+        if r:
+            methods=', '.join(dict.fromkeys(p['method_name'] for p in sale['payments']))
+            accounts=', '.join(dict.fromkeys(p['account_name'] for p in sale['payments']))
+            self.recorded_receipt.setText(f"Solo lectura · Cobros registrados\nRecibido: {format_cop(sale['collected_cents'])}\nPendiente: {format_cop(sale['pending_cents'])}\nForma de pago: {methods}\nCuenta: {accounts}\nÚltimo cobro: {QDate.fromString(r['received_on'],'yyyy-MM-dd').toString('dd/MM/yyyy')}\nComisión descontada: {format_cop(sale['paid_commission_cents'])}\nRetención: {format_cop(sale['paid_withholding_cents'])}\nPara corregir un registro, abre Historial de cobros.")
+        else:self.recorded_receipt.setText(f"Solo lectura · Sin cobros registrados\nSaldo pendiente: {format_cop(sale['pending_cents'])}")
+        self.add_payment_button.setVisible(self.add_payment_button.isEnabled())
+        self.edit_products.setVisible(self.edit_products.isEnabled())
+        shipping=bool(sale['shipping_enabled'])
+        self.register_shipping_button.setVisible(not shipping)
+        self.register_shipping_button.setEnabled(can_edit and not getattr(self,'has_returns',False))
+        self.shipping_info.setVisible(shipping);self.shipping_status.setVisible(shipping)
+        tracking_edit=shipping and can_edit and not getattr(self,'has_returns',False)
+        self.tracking.setVisible(tracking_edit);self.tracking_caption.setVisible(tracking_edit)
+        shipping_edit=shipping and can_edit and sale['shipping_cost_cents']>0
+        if getattr(self,'has_returns',False) and p:shipping_edit=False
+        self.shipping_paid.setVisible(shipping_edit and not p)
+        self.ship_form.setRowVisible(self.shipping_date,shipping_edit and not p and self.shipping_paid.isChecked())
+        for field in (self.shipping_method,self.shipping_account):
+            self.ship_form.setRowVisible(field,shipping_edit and self.shipping_paid.isChecked())
+        self.recorded_shipping.setVisible(not shipping or bool(p) or not tracking_edit)
+        if not shipping:self.recorded_shipping.setText('Sin envío registrado. Puedes agregarlo con el botón Registrar envío.')
+        elif p:self.recorded_shipping.setText(f"Solo lectura · Pago del envío registrado\nPagado el: {QDate.fromString(p['paid_on'],'yyyy-MM-dd').toString('dd/MM/yyyy')}\nImporte: {format_cop(sale['shipping_cost_cents'])}\nCuenta registrada: {p['account_name'] or 'Sin cuenta'}")
+        else:self.recorded_shipping.setText('Solo lectura · Envío pendiente de pago.' if sale['shipping_cost_cents'] else 'Solo lectura · Sin costo de envío.')
+        if shipping and not tracking_edit:self.recorded_shipping.setText(self.recorded_shipping.text()+'\nGuía registrada: '+(sale['tracking_number'] or 'Sin registrar'))
 
     def edit_lines(self):
         from .sale_lines_dialog import SaleLinesDialog
@@ -254,7 +330,7 @@ class SaleDetailDialog(QDialog):
     def update_state(self):
         r=self.sale['receipt'];p=self.sale['shipping_payment']
         for w in (self.receipt_date,self.account,self.commission):w.setEnabled(not r and self.received.isChecked())
-        self.receipt_status.setText('Cobro registrado.' if r else ('Se registrará al guardar.' if self.received.isChecked() else 'Pendiente de recibir.'))
+        self.receipt_status.setText((f"Recibido parcialmente · Abonado: {format_cop(self.sale['collected_cents'])} · Pendiente: {format_cop(self.sale['pending_cents'])}" if self.sale.get('partial') else 'Cobro registrado.') if r else ('Se registrará al guardar.' if self.received.isChecked() else 'Pendiente de recibir.'))
         enabled=self.sale['shipping_cost_cents']>0 and self.shipping_paid.isChecked()
         self.shipping_date.setEnabled(enabled and not p)
         for w in (self.shipping_account,self.shipping_method):w.setEnabled(enabled)
@@ -262,6 +338,7 @@ class SaleDetailDialog(QDialog):
         if getattr(self,'has_returns',False):
             self.save.setEnabled(bool(self.shipping_paid.isChecked() and not self.sale['shipping_payment'] and self.sales.permissions()['edit']))
         self.update_summary()
+        self.update_recorded_presentation()
 
     def update_summary(self):
         try:
@@ -269,6 +346,8 @@ class SaleDetailDialog(QDialog):
             commission=money(self.commission.text()) if self.received.isChecked() else sale['commission_cents']
             if commission>sale['total_cents']:raise ValidationError({'comision':'La comisión supera el total.'})
             self.summary.update_amounts(sale['subtotal_cents'],sale['total_cents'],commission,sale['shipping_cost_cents'],self.received.isChecked(),self.withholding.isChecked(),withholding_deducted=bool(sale['withholding_deducted']),vat_enabled=bool(sale['vat_enabled']),vat_cents=sale['vat_cents'],base_cents=sale['base_cents'])
+            if sale.get('partial'):
+                self.summary.details[2].setText(f"Depósito recibido: {format_cop(sale['deposit_cents'])}\nSaldo por cobrar: {format_cop(sale['pending_cents'])}")
             if getattr(self,'has_returns',False) or sale.get('return_credit_cents'):
                 self.summary.details[2].setText(f"Depósito {'recibido' if sale['received'] else 'estimado'}: {format_cop(sale['deposit_cents'])}\nLas devoluciones y reembolsos se consultan en su historial.")
                 self.summary.values[2].setText(format_cop(sale['net_after_shipping_cents']))

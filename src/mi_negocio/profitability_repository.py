@@ -48,8 +48,9 @@ class ProfitabilityRepository:
                     provisional |= value['provisional']
                     reasons.update(value['reasons'])
                     purchases.update(value['purchases'])
-                commission = sale['receipt']['commission_cents'] if sale['receipt'] else sale['commission_cents']
-                estimated = sale['receipt'] is None and commission > 0
+                terms=self.connection.execute('SELECT commission_cents FROM sale_payment_terms WHERE sale_id=?',(sale['id'],)).fetchone()
+                commission = terms[0] if terms else sale['commission_cents']
+                estimated = sale['paid_commission_cents'] < commission
                 if estimated:
                     reasons.add('Comisión estimada; pendiente de confirmar el cobro')
                 income = sale['total_cents'] - sale['vat_cents']

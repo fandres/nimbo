@@ -1,12 +1,12 @@
 """Confirmación breve de cobros y selección de su forma de pago."""
-from PySide6.QtCore import QDate,Signal
-from PySide6.QtWidgets import QDialog,QVBoxLayout,QFormLayout,QHBoxLayout,QPushButton,QComboBox,QCheckBox
+from PySide6.QtCore import QDate,Signal,Qt
+from PySide6.QtWidgets import QDialog,QVBoxLayout,QFormLayout,QHBoxLayout,QPushButton,QComboBox,QCheckBox,QWidget,QFrame,QGridLayout,QButtonGroup,QScrollArea,QSizePolicy
 from ..sales import ReceiptInput,SaleLineInput,calculate_totals,money
 from ..commissions import effective_fee
 from ..withholding import deducted
 from ..catalog import ValidationError
 from ..storage import StorageError
-from .sales_widgets import note,date_edit,account_combo,amount,cents_text,error_text
+from .sales_widgets import note,date_edit,account_combo,amount,cents_text,error_text,ToggleSwitch
 from .form_validation import check,choice,amount_issue
 from .style import STYLE,format_cop
 
@@ -30,44 +30,105 @@ def estimated_commission(method,total):
 
 class ReceiptDialog(QDialog):
     saved=Signal(int)
-    def __init__(self,sale_id,settings,sales,parent=None):
-        super().__init__(parent);self.sales=sales;self.sale=sales.get(sale_id)
+    def __init__(self,sale_id,settings,sales,parent=None,*,partial=False):
+        from uuid import uuid4
+        super().__init__(parent);self.sales=sales;self.sale=sales.get(sale_id);self.request_id=uuid4().hex
         if not sales.permissions()['edit']:raise StorageError('Esta acción está deshabilitada en Configuración → Ventas.')
-        if self.sale['cancelled_at'] or self.sale['received'] or self.sale.get('settled_by_return'):raise StorageError('La venta ya está cobrada o anulada. Actualiza el listado.')
-        self.setWindowTitle(f'Confirmar cobro · Venta #{sale_id} — Nimbo');self.setModal(True);self.setStyleSheet(STYLE);self.resize(520,390)
-        root=QVBoxLayout(self);root.setContentsMargins(20,18,20,18)
-        root.addWidget(note('Confirmar cobro','heading'))
-        root.addWidget(note(f"Venta #{sale_id} · {self.sale['customer_name']}\nTotal al cliente: {format_cop(self.sale['pending_cents'])}"))
+        if self.sale['cancelled_at'] or not self.sale['collection_pending_cents']:raise StorageError('La venta no tiene saldo por cobrar. Actualiza el listado.')
+        title='Registrar abono' if partial else 'Cobrar saldo restante'
+        self.setWindowTitle(f'{title} · Venta #{sale_id} — Nimbo');self.setModal(True);self.setStyleSheet(STYLE);self.resize(1040,740)
+        root=QVBoxLayout(self);root.setContentsMargins(24,24,24,24)
+        header=QHBoxLayout();header.addWidget(note(title,'heading'));header.addWidget(note(f"Venta #{sale_id} · {self.sale['customer_name']}"),1);root.addLayout(header)
+        scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(QFrame.NoFrame);root.addWidget(scroll)
+        content=QWidget();content.setObjectName('paymentContent');content.setStyleSheet('QWidget#paymentContent {background: #f5f6fb;}');scroll.setWidget(content);columns=QHBoxLayout(content);columns.setContentsMargins(0,16,0,0);columns.setSpacing(24)
+        left_widget=QWidget();right_widget=QWidget()
+        for panel in (left_widget,right_widget):panel.setMinimumWidth(300);panel.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        left=QVBoxLayout(left_widget);right=QVBoxLayout(right_widget);left.setContentsMargins(0,0,0,0);right.setContentsMargins(0,0,0,0);columns.addWidget(left_widget,3);columns.addWidget(right_widget,2)
+        left.addWidget(note('Importe abonado · COP'))
+        self.payment_amount=amount(0 if partial else self.sale['collection_pending_cents']);self.payment_amount.setAccessibleName('Importe del abono · COP')
+        self.payment_amount.setStyleSheet('font-size: 28px; font-weight: 700; padding: 16px;');self.payment_amount.setMinimumWidth(240);self.payment_amount.setMaximumWidth(16777215)
+        if partial:self.payment_amount.clear()
+        left.addWidget(self.payment_amount)
+        shortcuts=QHBoxLayout();self.all_balance=QPushButton('Todo el saldo · '+format_cop(self.sale['collection_pending_cents']));self.half_balance=QPushButton('Mitad · '+format_cop(max(1,self.sale['collection_pending_cents']//2)))
+        shortcuts.addWidget(self.all_balance);shortcuts.addWidget(self.half_balance);left.addLayout(shortcuts)
+        self.all_balance.clicked.connect(lambda:self.payment_amount.setText(cents_text(self.sale['collection_pending_cents'])))
+        self.half_balance.clicked.connect(lambda:self.payment_amount.setText(cents_text(max(1,self.sale['collection_pending_cents']//2))))
+        left.addWidget(note('Es lo que paga el cliente, antes de descontar comisión y retención.'))
         self.receipt_date=date_edit();self.receipt_date.setMinimumDate(QDate.fromString(self.sale['sold_on'],'yyyy-MM-dd'))
         self.account=account_combo(settings,self.sale['destination_account_id'])
-        self.method=PaymentMethodCombo(settings,self.sale);self.method.setEnabled(sales.permissions()['edit'] and not self.sale['return_credit_cents'])
-        form=QFormLayout();form.addRow('Día del pago',self.receipt_date);form.addRow('Cuenta que recibió',self.account);form.addRow('Forma de pago',self.method);root.addLayout(form)
-        self.adjust=QCheckBox('Ajustar comisión');root.addWidget(self.adjust)
-        self.commission=amount(self.sale['commission_cents']);self.commission.setAccessibleName('Comisión · COP');self.commission.hide();root.addWidget(self.commission)
-        self.summary=note('','saleSummary');root.addWidget(self.summary)
-        self.error=note('','error');self.error.hide();root.addWidget(self.error)
-        footer=QHBoxLayout();cancel=QPushButton('Cancelar');cancel.clicked.connect(self.reject);footer.addWidget(cancel)
-        self.confirm=QPushButton('Confirmar cobro');self.confirm.setObjectName('primary');self.confirm.clicked.connect(self.persist);footer.addWidget(self.confirm);root.addLayout(footer)
-        self.adjust.toggled.connect(self.update_fee);self.method.currentIndexChanged.connect(self.update_fee);self.commission.textChanged.connect(self.update_summary)
+        dates=QGridLayout();dates.addWidget(note('Día del pago'),0,0);dates.addWidget(note('Cuenta que recibió'),0,1);dates.addWidget(self.receipt_date,1,0);dates.addWidget(self.account,1,1);left.addLayout(dates)
+        left.addWidget(note('Forma de pago de esta cuota'))
+        self.method=PaymentMethodCombo(settings,self.sale);self.method.setParent(self);self.method.hide()
+        methods=QGridLayout();self.method_group=QButtonGroup(self);self.method_buttons={}
+        for index in range(self.method.count()):
+            button=QPushButton(self.method.itemText(index));button.setCheckable(True);button.setChecked(index==self.method.currentIndex())
+            button.setStyleSheet('QPushButton {padding: 12px 8px;} QPushButton:checked {background: #e3eaff; color: #2348bf; border: 1px solid #3159e8;}')
+            self.method_group.addButton(button,index);self.method_buttons[self.method.itemData(index)]=button;methods.addWidget(button,index//4,index%4)
+        self.method_group.idClicked.connect(self.method.setCurrentIndex)
+        self.method.currentIndexChanged.connect(lambda index:self.method_group.button(index).setChecked(True))
+        left.addLayout(methods);left.addWidget(note('No cambia la comisión total de la venta.'));left.addStretch()
+        self.adjust=ToggleSwitch('Ajustar comisión total de la venta');self.adjust.setEnabled(not self.sale['payments']);left.addWidget(self.adjust)
+        if self.sale['payments']:self.adjust.setToolTip('La comisión total ya quedó fijada con el primer cobro.')
+        self.commission=amount(self.sale['commission_cents']);self.commission.setAccessibleName('Comisión total · COP');self.commission.hide();left.addWidget(self.commission)
+        def card():
+            frame=QFrame();frame.setObjectName('paymentCard');frame.setStyleSheet('QFrame#paymentCard {background: white; border: 1px solid #e1e6f0; border-radius: 16px;}');layout=QVBoxLayout(frame);layout.setContentsMargins(20,20,20,20);layout.setSpacing(14);right.addWidget(frame);return layout
+        balance=card();balance.addWidget(note('SALDO POR COBRAR'))
+        outstanding=note(format_cop(self.sale['collection_pending_cents']));outstanding.setStyleSheet('font-size: 28px; font-weight: 700; color: #ad4b0d;');balance.addWidget(outstanding)
+        self.progress=QWidget();self.progress.setFixedHeight(14);self.progress_layout=QHBoxLayout(self.progress);self.progress_layout.setContentsMargins(0,0,0,0);self.progress_layout.setSpacing(0)
+        self.segments=[]
+        for color in ('#18ae7b','#3159e8','#e87b28'):
+            segment=QFrame();segment.setStyleSheet(f'background: {color}; border: none;');self.progress_layout.addWidget(segment);self.segments.append(segment)
+        balance.addWidget(self.progress)
+        def value_row(layout,title,color):
+            row=QHBoxLayout();label=note(title);label.setStyleSheet(f'color: {color};');value=note('—');value.setStyleSheet(f'color: {color}; font-weight: 600;');value.setAlignment(Qt.AlignRight|Qt.AlignVCenter);row.addWidget(label);row.addWidget(value,1);layout.addLayout(row);return value
+        self.collected_value=value_row(balance,'Cobrado','#137844');self.collected_value.setText(format_cop(self.sale['collected_cents']))
+        self.abono_value=value_row(balance,'Este abono','#3159e8');self.pending_value=value_row(balance,'Quedará pendiente','#ad4b0d')
+        balance.addWidget(note('Total neto de la venta: '+format_cop(self.sale['net_total_cents'])))
+        net=card();self.fee_value=value_row(net,'Comisión de esta cuota','#68758c');self.retention_value=value_row(net,'Retención','#68758c');self.deposit_value=value_row(net,'Ingreso a la cuenta','#137844');self.deposit_value.setStyleSheet('color: #137844; font-size: 23px; font-weight: 700;')
+        self.summary=note('','saleSummary');self.summary.setParent(self);self.summary.hide()
+        self.preview_notice=note('');right.addWidget(self.preview_notice)
+        self.error=note('','error');self.error.hide();right.addWidget(self.error);right.addStretch()
+        self.confirm=QPushButton('Registrar pago');self.confirm.setObjectName('primary');self.confirm.setMinimumHeight(52);self.confirm.clicked.connect(self.persist);right.addWidget(self.confirm)
+        cancel=QPushButton('Cancelar');cancel.clicked.connect(self.reject);right.addWidget(cancel)
+        self.adjust.toggled.connect(self.update_fee);self.commission.textChanged.connect(self.update_summary);self.payment_amount.textChanged.connect(self.update_summary)
         self.update_summary()
+        if partial:self.payment_amount.setFocus()
+
     def update_fee(self,*_):
-        self.commission.setVisible(self.adjust.isChecked())
-        try:
-            method=self.method.changed_method()
-            fee=estimated_commission(method,self.sale['total_cents']) if method else self.sale['commission_cents']
-            self.commission.setText(cents_text(fee));self.error.hide();self.confirm.setEnabled(True);self.update_summary()
-        except ValidationError as exc:
-            self.error.setText(error_text(exc));self.error.show();self.confirm.setEnabled(False)
+        self.commission.setVisible(self.adjust.isChecked());self.update_summary()
+
     def update_summary(self):
+        from ..sale_payments import quote
         try:
-            fee=money(self.commission.text());retained=deducted(dict(self.sale,total_cents=self.sale['pending_cents']));net=self.sale['pending_cents']-fee-retained
-            self.summary.setText(f'Comisión: {format_cop(fee)}\nRetención: {format_cop(retained)}\nIngreso a la cuenta: {format_cop(net)}')
-        except ValidationError:self.summary.setText('Revisa el importe de la comisión.')
+            values=quote(self.sales.connection,self.sale,money(self.payment_amount.text()),money(self.commission.text()) if self.adjust.isChecked() else None)
+            self.summary.setText(f"Comisión de esta cuota: {format_cop(values['commission_cents'])}\nRetención: {format_cop(values['withholding_cents'])}\nIngreso a la cuenta: {format_cop(values['deposit_cents'])}\nSaldo después del pago: {format_cop(values['pending_cents'])}")
+            self.preview_notice.clear()
+            if values['undeducted_commission_cents']:
+                warning=f"Comisión pendiente en Gastos por la devolución: {format_cop(values['undeducted_commission_cents'])}."
+                self.summary.setText(self.summary.text()+'\n'+warning);self.preview_notice.setText(warning)
+            for label,key in ((self.abono_value,'amount_cents'),(self.pending_value,'pending_cents'),(self.fee_value,'commission_cents'),(self.retention_value,'withholding_cents'),(self.deposit_value,'deposit_cents')):label.setText(format_cop(values[key]))
+            portions=(self.sale['collected_cents'],values['amount_cents'],values['pending_cents'])
+            self.confirm.setEnabled(True)
+        except (StorageError,ValidationError) as exc:
+            message=str(exc) if isinstance(exc,StorageError) else 'Indica el importe del abono.'
+            self.summary.setText(message);self.preview_notice.setText(message);self.confirm.setEnabled(False)
+            for label in (self.abono_value,self.fee_value,self.retention_value,self.deposit_value):label.setText('—')
+            self.pending_value.setText(format_cop(self.sale['collection_pending_cents']))
+            portions=(self.sale['collected_cents'],0,self.sale['collection_pending_cents'])
+        total=max(1,sum(portions))
+        for index,(segment,value) in enumerate(zip(self.segments,portions)):
+            segment.setVisible(value>0);self.progress_layout.setStretch(index,max(1,round(value/total*10000)))
+        self.progress.setAccessibleName(f"Cobrado: {format_cop(portions[0])}; este abono: {format_cop(portions[1])}; pendiente: {format_cop(portions[2])}")
+
     def persist(self):
-        if not check(self,[choice(self.account,'la cuenta del cobro'),amount_issue(self.commission,'Comisión')],self.error):return
+        issues=[choice(self.account,'la cuenta del cobro'),amount_issue(self.payment_amount,'Importe del abono')]
+        if self.adjust.isChecked():issues.append(amount_issue(self.commission,'Comisión total'))
+        if not check(self,issues,self.error):return
         self.confirm.setEnabled(False)
         try:
-            result=self.sales.confirm_receipt(self.sale['id'],ReceiptInput(self.receipt_date.date().toPython(),self.account.currentData(),money(self.commission.text())),payment_method=self.method.changed_method(),expected_sale=self.sale)
+            result=self.sales.add_payment(self.sale['id'],money(self.payment_amount.text()),self.receipt_date.date().toPython(),self.account.currentData(),
+                request_id=self.request_id,method_id=self.method.currentData(),expected_sale=self.sale,
+                commission_total=money(self.commission.text()) if self.adjust.isChecked() else None)
             self.saved.emit(result['id']);self.accept()
         except (StorageError,ValidationError) as exc:self.error.setText(error_text(exc));self.error.show()
         finally:self.confirm.setEnabled(True)

@@ -17,6 +17,7 @@ from .expense_filters import ExpensePeriod
 from .loans_page import table
 from .money_dialogs import MoneyEntryDialog,OpeningDialog,AccountDialog
 from .credit_card_dialogs import CardDetailDialog
+from .reconciliation_dialog import ReconciliationDialog
 from .money_chart import MoneyChart
 from .money_report import build_money_report,write_money_pdf
 from .form_validation import required_reason
@@ -49,23 +50,59 @@ class MoneyPage(QWidget):
         self.movements_table=table(['Fecha','Concepto','Cuenta','Entrada · COP','Salida · COP']);m.addWidget(self.movements_table,1)
         row=QHBoxLayout();self.filtered=note('');row.addWidget(self.filtered,1);self.view_button=QPushButton('Ver origen / detalle');self.cancel_button=QPushButton('Anular movimiento');self.cancel_button.setObjectName('removeAction');row.addWidget(self.view_button);row.addWidget(self.cancel_button);m.addLayout(row);self.tabs.addTab(movements,'Movimientos')
         accounts=QWidget();a=QVBoxLayout(accounts);a.addWidget(note('Para calcular tu dinero, configura el saldo inicial de cada cuenta: cuánto había al comienzo de la fecha elegida (puede ser cero). Haz doble clic en la cuenta para configurarlo. Las tarjetas se muestran como deuda, separadas del disponible.'))
-        self.accounts_table=table(['Cuenta','Tipo','Inicio','Saldo inicial · COP','Saldo actual / deuda · COP','Saldo al cierre · COP']);a.addWidget(self.accounts_table,1)
+        self.accounts_table=table(['Cuenta','Tipo','Inicio','Saldo inicial\nCOP','Saldo / deuda hoy\nCOP','Saldo al cierre\nCOP']);a.addWidget(self.accounts_table,1)
+        self.review_status = note('')
+        a.addWidget(self.review_status)
         row=QHBoxLayout();new=QPushButton('+ Nueva cuenta');opening=QPushButton('Configurar saldo inicial');history=QPushButton('Historial');setting_accounts=QPushButton('Editar cuentas en Configuración');row.addWidget(new);row.addWidget(opening);row.addWidget(history);row.addWidget(setting_accounts);a.addLayout(row);self.tabs.addTab(accounts,'Cuentas')
+        self.reconcile_button = QPushButton('Conciliar cuenta')
+        self.reconcile_button.setObjectName('primary')
+        self.reconcile_button.clicked.connect(self.reconcile)
+        row.insertWidget(0, self.reconcile_button)
         self.accounts_table.cellDoubleClicked.connect(self.open_account_balance)
         new.clicked.connect(self.new_account);opening.clicked.connect(self.opening);history.clicked.connect(self.account_history);setting_accounts.clicked.connect(self.open_settings.emit)
         self.opening_button=opening;self.history_button=history
-        self.accounts_table.itemSelectionChanged.connect(self.update_actions)
+        self.accounts_table.itemSelectionChanged.connect(self.update_account_actions)
         self.movements_table.itemSelectionChanged.connect(self.update_actions)
-        self.update_actions()
+        self.update_actions();self.update_account_actions()
         self.review.clicked.connect(self.review_card);self.pay.clicked.connect(self.pay_card);settings.clicked.connect(self.open_settings.emit)
         self.view_button.clicked.connect(self.view_source);self.movements_table.cellDoubleClicked.connect(lambda *_:self.view_source());self.cancel_button.clicked.connect(self.cancel_entry)
         self.period.changed.connect(self.refresh);self.account_filter.currentIndexChanged.connect(self.refresh);self.grouping.currentIndexChanged.connect(self.refresh);self.search.textChanged.connect(self.refresh)
         self.timer=QTimer(self);self.timer.setInterval(60000);self.timer.timeout.connect(self.refresh_if_visible);self.timer.start();self.refresh()
-    def update_actions(self):
+    def update_account_actions(self):
         account=selected_row(self.accounts_table)
         accounts=getattr(self,'accounts',[])
         valid_account=0<=account<len(accounts) and accounts[account]['kind']!='withholding'
         self.opening_button.setEnabled(valid_account);self.history_button.setEnabled(valid_account)
+        can_reconcile = valid_account and not accounts[account]['is_card'] and accounts[account]['configured'] and accounts[account]['enabled']
+        self.reconcile_button.setEnabled(bool(can_reconcile))
+        self.reconcile_button.setToolTip('Compara el saldo al cierre con tu extracto o conteo de caja.' if can_reconcile else
+                                        'Selecciona una cuenta activa de efectivo o banco con saldo inicial.')
+        self.review_status.setStyleSheet('')
+        self.review_status.setText('Selecciona una cuenta para consultar su última conciliación.')
+        if not valid_account:
+            return
+        current = accounts[account]
+        if current['is_card']:
+            self.review_status.setText('Revisa el extracto de esta tarjeta en Dinero → Resumen → Revisar tarjeta.')
+        elif not current['enabled']:
+            self.review_status.setText('La cuenta está desactivada.')
+        elif not current['configured']:
+            self.review_status.setText('Configura primero el saldo inicial de esta cuenta para poder conciliarla.')
+        else:
+            try:
+                history = self.repository.reconciliation(current['id'], date.today())['history']
+                if not history:
+                    self.review_status.setText('Sin conciliaciones. Compara esta cuenta con tu extracto o conteo de caja.')
+                    return
+                last = history[0]
+                day = date.fromisoformat(last['cutoff'])
+                self.review_status.setText(f"Último corte · {day:%d/%m/%Y} · {last['status']} · Diferencia {format_cop(last['difference'])} · Sin revisar {len(last['pending'])}")
+                color = '#137844' if last['status'] == 'Conciliado' else '#875500'
+                self.review_status.setStyleSheet(f'color: {color};font-weight:600;')
+            except (StorageError, ValidationError) as exc:
+                self.review_status.setText(error_text(exc))
+
+    def update_actions(self):
         movement=selected_row(self.movements_table);rows=getattr(self,'rows',[])
         selected=0<=movement<len(rows)
         self.view_button.setEnabled(selected)
@@ -138,7 +175,7 @@ class MoneyPage(QWidget):
             self.filtered.setText(f'{len(self.rows)} movimientos · Entradas: {format_cop(filtered_in)} · Salidas: {format_cop(filtered_out)}\nIncluye transferencias, crédito y retenciones; el resumen muestra solo flujo de efectivo/bancos.')
             self.accounts_table.setRowCount(len(self.accounts))
             closing = {a['id']: a for a in result['closing']}
-            self.accounts_table.setHorizontalHeaderItem(5, QTableWidgetItem(f'Cierre {end:%d/%m/%Y} · COP'))
+            self.accounts_table.setHorizontalHeaderItem(5, QTableWidgetItem(f'Cierre · COP\n{end:%d/%m/%Y}'))
             for i,a in enumerate(self.accounts):
                 current='Sin configurar' if not a['configured'] else format_cop(-a['balance_cents'] if a['is_card'] else a['balance_cents'])
                 closed = closing[a['id']]
@@ -151,7 +188,7 @@ class MoneyPage(QWidget):
                     elif j==5 and not closed['configured']:
                         item.setToolTip('La fecha de cierre es anterior al saldo inicial de esta cuenta.')
                     self.accounts_table.setItem(i,j,item)
-            self.error.clear();self.error.hide()
+            self.error.clear();self.error.hide();self.update_actions();self.update_account_actions()
         except (StorageError,ValidationError) as e:self.error.setText(error_text(e));self.error.show()
     def watch(self,dialog,signal='saved'):
         self.dialog=dialog;getattr(dialog,signal).connect(self.updated);dialog.show()
@@ -162,6 +199,18 @@ class MoneyPage(QWidget):
         if 0<=row<len(self.accounts) and self.accounts[row]['kind']!='withholding':
             self.accounts_table.setCurrentCell(row,column)
             self.opening()
+
+    def reconcile(self):
+        row = selected_row(self.accounts_table)
+        if row < 0 or not self.reconcile_button.isEnabled():
+            return
+        try:
+            dialog = ReconciliationDialog(self.repository, self.accounts[row], self.period.period()[1], self)
+            dialog.source.connect(self.open_movement)
+            self.watch(dialog)
+        except (StorageError, ValidationError) as exc:
+            self.error.setText(error_text(exc))
+            self.error.show()
 
     def opening(self):
         row=selected_row(self.accounts_table)
@@ -203,7 +252,9 @@ class MoneyPage(QWidget):
     def view_source(self):
         row=selected_row(self.movements_table)
         if row<0:return
-        r=self.rows[row]
+        self.open_movement(self.rows[row])
+
+    def open_movement(self, r):
         if r['origin']=='money':self.show_text('Historial del movimiento',self.repository.history('entry',r['source_id']))
         elif r['origin']=='card':self.watch(CardDetailDialog(self.cards,r['source_id'],self),'changed')
         else:self.open_source.emit(r['origin'],r['source_id'])

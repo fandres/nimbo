@@ -21,11 +21,14 @@ def setup_sale(tmp_path):
 def test_edit_delete_stock_and_permissions(tmp_path):
     c,r,s,p,inv,m,sale=setup_sale(tmp_path)
     with pytest.raises(StorageError):r.delete(sale['id'])
+    with pytest.raises(StorageError):r.save_detail(sale['id'],invoice_ref='',has_withholding=False,tracking_number='',lines=(SaleLineInput(p.id,3,200000),))
+    r.cancel_payment(r.payment_history(sale['id'])[-1]['id'],'Corregir captura')
     r.save_detail(sale['id'],invoice_ref='',has_withholding=False,tracking_number='',lines=(SaleLineInput(p.id,3,200000),))
+    r.confirm_receipt(sale['id'],ReceiptInput(date.today(),1,1000))
     assert r.get(sale['id'])['total_cents']==600000
     assert r.get(sale['id'])['receipt']['commission_cents']==1000
     assert inv.rows()[0]['available']==2
-    assert len(r.history(sale['id']))==1
+    assert len(r.history(sale['id']))>=3
     with pytest.raises(StorageError):r.save_detail(sale['id'],invoice_ref='',has_withholding=False,tracking_number='',lines=(SaleLineInput(p.id,6,200000),))
     assert inv.rows()[0]['available']==2
     assert r.get(sale['id'])['total_cents']==600000
@@ -89,8 +92,12 @@ def test_edit_vat_retention_money_and_rollback(tmp_path):
     c,r,s,p,inv,m,first=setup_sale(tmp_path)
     draft=SaleDraft(date.today(),'F',(SaleLineInput(p.id,1,100000),),m.id,1,customer_name='C',has_withholding=True,vat_enabled=True,vat_rate=Decimal('19'))
     sale=r.create(draft,request_id='tax',expected_method=m,receipt=ReceiptInput(date.today(),1,1000))
+    with pytest.raises(StorageError):r.save_detail(sale['id'],invoice_ref='F2',has_withholding=True,tracking_number='',lines=(SaleLineInput(p.id,2,200000),))
+    assert r.get(sale['id'])['total_cents']==119000
+    r.cancel_payment(r.payment_history(sale['id'])[-1]['id'],'Corregir captura')
     changed=r.save_detail(sale['id'],invoice_ref='F2',has_withholding=True,tracking_number='',lines=(SaleLineInput(p.id,2,200000),))
     assert changed['total_cents']==476000 and changed['vat_cents']==76000
+    changed=r.confirm_receipt(sale['id'],ReceiptInput(date.today(),1,1000))
     assert changed['deposit_cents']==463100
     with pytest.raises(StorageError):
         r.save_detail(sale['id'],invoice_ref='bad',has_withholding=True,tracking_number='',lines=(SaleLineInput(p.id,1,1),))
@@ -118,6 +125,7 @@ def test_lines_editor_stages_then_save(qtbot,tmp_path,monkeypatch):
     from mi_negocio.ui.sale_detail_dialog import SaleDetailDialog
     from mi_negocio.ui.sale_lines_dialog import SaleLinesDialog
     c,r,s,p,inv,m,sale=setup_sale(tmp_path)
+    r.cancel_payment(r.payment_history(sale['id'])[-1]['id'],'Corregir captura')
     editor=SaleLinesDialog(c.connection,(SaleLineInput(p.id,2,100000),));qtbot.addWidget(editor)
     editor.rows[0][1].setValue(3);editor.rows[0][2].setText('2000');editor.apply()
     assert editor.result_lines==(SaleLineInput(p.id,3,200000),)
