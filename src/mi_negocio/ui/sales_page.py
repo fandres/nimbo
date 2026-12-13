@@ -9,6 +9,7 @@ from dataclasses import replace
 from calendar import monthrange
 from PySide6.QtGui import QShortcut,QKeySequence,QColor
 from PySide6.QtWidgets import QWidget,QFrame,QSizePolicy,QVBoxLayout,QHBoxLayout,QPushButton,QLineEdit,QComboBox,QCheckBox,QTableWidget,QTableWidgetItem,QHeaderView,QTabBar,QStackedWidget,QFileDialog,QMessageBox,QMenu,QStyledItemDelegate
+from ..receivables import AGING_FILTERS, due_label, matches_aging
 from ..sales import SalesFilter
 from ..sales_analytics import comparison_dates,summarize_sales
 from .sales_dashboard import SalesDashboard
@@ -27,14 +28,23 @@ from .money_report import write_money_pdf
 
 from .quick_entry_dialog import QuickEntryDialog, PendingEntries, quick_button
 
-class StatusBadgeDelegate(QStyledItemDelegate):
+class SaleRowDelegate(QStyledItemDelegate):
+    def paint(self, painter, option, index):
+        # El borde de la hoja de estilos de Qt oculta el fondo de cada celda.
+        background = index.data(Qt.BackgroundRole)
+        if background:
+            painter.fillRect(option.rect.adjusted(0, 0, 0, -1), background)
+        super().paint(painter, option, index)
+
+
+class StatusBadgeDelegate(SaleRowDelegate):
     """Keep model status accessible without painting text under the badge widget."""
     def initStyleOption(self,option,index):
         super().initStyleOption(option,index)
         option.text=''
 
 
-class PaymentBreakdownDelegate(QStyledItemDelegate):
+class PaymentBreakdownDelegate(SaleRowDelegate):
     def initStyleOption(self,option,index):
         super().initStyleOption(option,index)
         if index.data(Qt.UserRole+20):option.text=''
@@ -56,6 +66,8 @@ class SalesPage(QWidget):
         self.tabs.setStyleSheet('QTabBar::tab { padding: 10px 16px; background: transparent; border-bottom: 2px solid transparent; } QTabBar::tab:selected { color: #315bea; border-bottom: 2px solid #315bea; }')
         root.addWidget(self.tabs)
         self.pages=QStackedWidget();self.dashboard=SalesDashboard();self.dashboard.movements_requested.connect(self.open_summary_movements);self.movements=QWidget();movement_box=QVBoxLayout(self.movements);movement_box.setContentsMargins(0,0,0,0)
+        self.dashboard.recent_requested.connect(self.open_recent_movement)
+        self.dashboard.all_recent_requested.connect(lambda: self.tabs.setCurrentIndex(1))
         self.pages.addWidget(self.dashboard);self.pages.addWidget(self.movements);self.tabs.currentChanged.connect(self.pages.setCurrentIndex)
         summary=QHBoxLayout();summary.setSpacing(32)
         for title,attr,color in [('TOTAL DEL FILTRO','total_amount','#162e50'),('RECIBIDO DE ESTAS VENTAS','received_amount','#137844'),('POR COBRAR','pending_amount','#975d00')]:
@@ -93,6 +105,12 @@ class SalesPage(QWidget):
         for widget in self.date_fields:dates.addWidget(widget);widget.setEnabled(False)
         self.date_popup.box.addLayout(dates);self.date_popup.finish()
         self.more_popup=FilterPopup('Más filtros',self)
+        self.aging = QComboBox()
+        self.aging.setAccessibleName('Cartera · vencimiento')
+        for key, label in AGING_FILTERS:
+            self.aging.addItem(label, key)
+        self.more_popup.box.addWidget(note('Cartera · vencimiento', 'fieldHeading'))
+        self.more_popup.box.addWidget(self.aging)
         self.validity=QComboBox();self.validity.addItem('Vigentes',False);self.validity.addItem('Anuladas',True);self.validity.addItem('Todas las ventas',None)
         self.vat_filter=QComboBox();self.vat_filter.addItem('Todas',None);self.vat_filter.addItem('Con IVA',True);self.vat_filter.addItem('Sin IVA',False)
         self.withholding=QComboBox();self.withholding.addItem('Todas',None);self.withholding.addItem('Con retención',True);self.withholding.addItem('Sin retención',False)
@@ -114,6 +132,7 @@ class SalesPage(QWidget):
         for column,width in [(0,105),(2,65),(3,155),(4,135),(5,130),(6,105),(7,210)]:
             self.table.horizontalHeader().setSectionResizeMode(column,QHeaderView.Fixed);self.table.setColumnWidth(column,width)
         self.table.setShowGrid(False)
+        self.table.setItemDelegate(SaleRowDelegate(self.table))
         self.table.setItemDelegateForColumn(6,StatusBadgeDelegate(self.table))
         self.table.setItemDelegateForColumn(3,PaymentBreakdownDelegate(self.table))
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -126,7 +145,7 @@ class SalesPage(QWidget):
         new.clicked.connect(self.open_new_sale);detail.clicked.connect(self.open_detail);self.table.cellDoubleClicked.connect(self.open_detail)
         self.detail_button=detail;detail.setEnabled(False)
         self.table.itemSelectionChanged.connect(lambda:detail.setEnabled(selected_row(self.table)>=0))
-        for signal in (self.vat_filter.currentIndexChanged,self.validity.currentIndexChanged,self.search.textChanged,self.withholding.currentIndexChanged,self.state.currentIndexChanged,self.account.currentIndexChanged,self.use_dates.toggled,self.start.dateChanged,self.end.dateChanged):signal.connect(self.refresh_sales)
+        for signal in (self.aging.currentIndexChanged,self.vat_filter.currentIndexChanged,self.validity.currentIndexChanged,self.search.textChanged,self.withholding.currentIndexChanged,self.state.currentIndexChanged,self.account.currentIndexChanged,self.use_dates.toggled,self.start.dateChanged,self.end.dateChanged):signal.connect(self.refresh_sales)
         self.new_shortcut=QShortcut(QKeySequence('Ctrl+N'),self);self.new_shortcut.setContext(Qt.WindowShortcut);self.new_shortcut.setEnabled(False);self.new_shortcut.activated.connect(self.open_new_sale)
         self.refresh_accounts();self.refresh_sales()
 
@@ -142,6 +161,8 @@ class SalesPage(QWidget):
         action('Ver venta',lambda:self.open_sale_detail(key))
         action('Registrar abono',lambda:self.open_payment(key,True),editable and sale['collection_pending_cents']>0)
         action('Cobrar saldo restante',lambda:self.open_payment(key,False),editable and sale['collection_pending_cents']>0)
+        action('Cambiar vencimiento' if sale['due_on'] else 'Asignar vencimiento',
+               lambda: self.open_due_date(sale), editable and sale['pending_cents'] > 0)
         action('Historial de cobros',lambda:self.open_payments(key))
         menu.addSeparator()
         for label,target,enabled in [('Editar productos','edit_lines',editable and not has_returns and not sale['receipt']),
@@ -178,6 +199,15 @@ class SalesPage(QWidget):
             self.dialog=ReceiptDialog(key,self.settings,self.sales,self.window(),partial=partial)
             self.dialog.saved.connect(self.changed);self.dialog.show()
         except StorageError as e:self.error.setText(str(e));self.error.show()
+
+    def open_due_date(self, sale):
+        from .sale_due_date import DueDateDialog
+        if self.dialog and self.dialog.isVisible():
+            self.dialog.raise_()
+            return
+        self.dialog = DueDateDialog(self.sales, sale, self.window())
+        self.dialog.saved.connect(self.changed)
+        self.dialog.show()
 
     def open_payments(self,key):
         if self.dialog and self.dialog.isVisible():self.dialog.raise_();return
@@ -252,6 +282,16 @@ class SalesPage(QWidget):
         if checked:
             self.month.blockSignals(True);self.month.setCurrentIndex(0);self.month.blockSignals(False)
 
+    def open_recent_movement(self, sale_id):
+        for row, sale in enumerate(self.rows):
+            if sale['id'] == sale_id:
+                self.tabs.setCurrentIndex(1)
+                self.table.setCurrentCell(row, 0)
+                self.table.selectRow(row)
+                self.table.scrollToItem(self.table.item(row, 0))
+                self.table.setFocus(Qt.OtherFocusReason)
+                return
+
     def open_summary_movements(self,pending=False):
         # Summary figures exclude cancelled sales; retain the other active filters.
         self.validity.blockSignals(True);self.validity.setCurrentIndex(self.validity.findData(False));self.validity.blockSignals(False)
@@ -267,7 +307,7 @@ class SalesPage(QWidget):
             month=self.month.currentData()
             start=date(self.year.currentData(),month,1) if month else (self.start.date().toPython() if self.use_dates.isChecked() else None)
             end=date(self.year.currentData(),month,monthrange(self.year.currentData(),month)[1]) if month else (self.end.date().toPython() if self.use_dates.isChecked() else None)
-            filters=SalesFilter(start,end,self.account.currentData(),False if self.state.currentData()=='partial' else self.state.currentData(),self.search.text(),self.withholding.currentData(),self.validity.currentData(),self.vat_filter.currentData(),partial=True if self.state.currentData()=='partial' else None)
+            filters=SalesFilter(start,end,self.account.currentData(),False if self.state.currentData()=='partial' else self.state.currentData(),self.search.text(),self.withholding.currentData(),self.validity.currentData(),self.vat_filter.currentData(),partial=True if self.state.currentData()=='partial' else None, aging=self.aging.currentData())
             prior_dates=comparison_dates(start,end,date.today(),bool(month))
             previous=self.sales.list_sales(replace(filters,start=prior_dates[0],end=prior_dates[1])) if prior_dates else []
             self.rows=self.sales.list_sales(filters)
@@ -337,8 +377,18 @@ class SalesPage(QWidget):
                 # Include the action cell so the warning spans the whole row.
                 self.table.setItem(i,7,QTableWidgetItem(''))
                 if s['pending_cents']>0 and not s['cancelled_at']:
+                    today = date.today()
+                    overdue = matches_aging(s, 'overdue', today)
+                    if s.get('due_on'):
+                        due = date.fromisoformat(s['due_on'])
+                        cell = self.table.item(i, 0)
+                        label = due_label(s, today)
+                        short = f"{(today - due).days} d atraso" if overdue else 'Vence hoy' if due == today else f"Vence {due:%d/%m}"
+                        cell.setText(s['sold_on'] + '\n' + short)
+                        cell.setToolTip(f"Vencimiento: {due:%d/%m/%Y} · {label}")
+                        cell.setForeground(QColor('#ad2631' if overdue else '#875500'))
                     for column in range(self.table.columnCount()):
-                        self.table.item(i,column).setBackground(QColor('#fff3df'))
+                        self.table.item(i,column).setBackground(QColor('#fde8e8' if overdue else '#fff3df'))
                     for widget in (actions,holder):
                         widget.setAutoFillBackground(False)
                 self.table.item(i,3).setTextAlignment(Qt.AlignRight|Qt.AlignVCenter)
@@ -357,6 +407,8 @@ class SalesPage(QWidget):
                  ('IVA',self.vat_filter.currentText()),('Retención',self.withholding.currentText()),('Búsqueda',self.search.text() or 'Sin búsqueda'),
                  ('Total mínimo · COP',self.min_total.text() or 'Sin mínimo'),
                  ('Total máximo · COP',self.max_total.text() or 'Sin máximo')]
+        if self.aging.currentData():
+            filters.append(('Cartera', self.aging.currentText()))
         html=build_sales_report(self.rows,filters)
         path,_=QFileDialog.getSaveFileName(self,'Exportar ventas a PDF',
             f'Nimbo-ventas-{date.today()}.pdf','Documento PDF (*.pdf)')
@@ -382,14 +434,14 @@ class SalesPage(QWidget):
         self.date_button.setText((self.start.date().toString('dd/MM/yyyy')+' – '+self.end.date().toString('dd/MM/yyyy')) if self.use_dates.isChecked() else
             (self.month.currentText()+' '+str(self.year.currentData()) if self.month.currentData() else 'Todos los meses'))
         self.summary_caption.setText('Ventas vigentes · '+self.date_button.text()+' · según los filtros seleccionados.')
-        extra=int(self.vat_filter.currentData() is not None)+int(self.validity.currentData() is not None)+int(self.withholding.currentData() is not None)+int(bool(self.min_total.text().strip() or self.max_total.text().strip()))
+        extra=int(self.aging.currentData() is not None)+int(self.vat_filter.currentData() is not None)+int(self.validity.currentData() is not None)+int(self.withholding.currentData() is not None)+int(bool(self.min_total.text().strip() or self.max_total.text().strip()))
         self.more_button.setText('Más filtros'+(' · '+str(extra) if extra else ''))
         while self.chips.count():
             item=self.chips.takeAt(0)
             if item.widget():item.widget().deleteLater()
         self.chip_buttons=[]
         selections=[]
-        for combo in (self.validity,self.withholding,self.vat_filter,self.state,self.account):
+        for combo in (self.validity,self.aging,self.withholding,self.vat_filter,self.state,self.account):
             if combo.currentData() is not None:
                 selections.append((combo.currentText(),lambda checked=False,c=combo:c.setCurrentIndex(c.findData(None))))
         if self.month.currentData() or self.use_dates.isChecked():selections.append(('Fecha: '+self.date_button.text(),self._clear_dates))
@@ -436,16 +488,17 @@ class SalesPage(QWidget):
         except StorageError as e:self.error.setText(str(e));self.error.show();self.opening_failed.emit(str(e))
 
     def show_period(self,start=None,end=None):
-        controls=(self.month,self.use_dates,self.start,self.end,self.search,self.account,self.state,self.validity,self.withholding,self.vat_filter,self.min_total,self.max_total)
+        controls=(self.aging,self.month,self.use_dates,self.start,self.end,self.search,self.account,self.state,self.validity,self.withholding,self.vat_filter,self.min_total,self.max_total)
         for control in controls:control.blockSignals(True)
         self.month.setCurrentIndex(0);self.use_dates.setChecked(start is not None)
         if start is not None:self.start.setDate(QDate(start.year,start.month,start.day));self.end.setDate(QDate(end.year,end.month,end.day))
         self.search.clear();self.min_total.clear();self.max_total.clear()
-        for combo in (self.account,self.state,self.validity,self.withholding,self.vat_filter):combo.setCurrentIndex(0)
+        for combo in (self.account,self.aging,self.state,self.validity,self.withholding,self.vat_filter):combo.setCurrentIndex(0)
         for control in controls:control.blockSignals(False)
         self._custom_dates(start is not None);self.tabs.setCurrentIndex(1);self.refresh_accounts();self.refresh_sales()
 
-    def show_pending(self):
+    def show_pending(self, aging=None):
+        self.aging.setCurrentIndex(self.aging.findData(aging))
         self.tabs.setCurrentIndex(1)
         self._clear_amounts()
         self.month.setCurrentIndex(0)

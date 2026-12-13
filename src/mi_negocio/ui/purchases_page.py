@@ -273,7 +273,7 @@ class PurchasesPage(QWidget):
     def _open(self,purchase_id=None):
         if self.dialog and self.dialog.isVisible(): self.dialog.raise_(); return
         try:
-            self.dialog=PurchaseDialog(self.catalog,self.purchases,self.window(),purchase_id)
+            self.dialog=PurchaseDialog(self.catalog,self.purchases,self.window(),purchase_id,self.preferences)
             self.dialog.saved.connect(self.changed); self.dialog.show()
         except StorageError as error:
             self.error.setText(str(error)); self.opening_failed.emit(str(error))

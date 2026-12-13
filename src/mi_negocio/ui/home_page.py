@@ -3,10 +3,12 @@ from .style import DISABLED_BUTTON_STYLE
 from PySide6.QtCore import QDate, QLocale, Qt, Signal, QTimer
 from PySide6.QtWidgets import (
     QWidget, QFrame, QScrollArea, QVBoxLayout, QHBoxLayout,
-    QGridLayout, QLabel, QPushButton, QSizePolicy,
+    QGridLayout, QLabel, QPushButton,
 )
 
 from ..repository import StorageError
+from .card_button import CardButton
+from .recent_sales import recent_sale_buttons
 from .icons import icon
 from .style import PALETTE, HOME_ACTION_COLORS, format_cop
 from datetime import date
@@ -31,24 +33,12 @@ def card(title=None, hero=False):
     return frame, layout
 
 
-class HomeAction(QPushButton):
-    """A keyboard-accessible button whose size follows its card contents."""
-    def __init__(self):
-        super().__init__()
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-
-    def sizeHint(self):
-        return self.layout().sizeHint() if self.layout() else super().sizeHint()
-
-    def minimumSizeHint(self):
-        return self.layout().minimumSize() if self.layout() else super().minimumSizeHint()
-
-
 class HomePage(QWidget):
     inventory_low_requested=Signal()
     open_catalog=Signal()
     new_sale_requested=Signal()
     pending_requested=Signal()
+    aging_requested = Signal(str)
     new_purchase_requested=Signal()
     new_expense_requested=Signal()
     sales_period_requested=Signal(object,object)
@@ -80,7 +70,7 @@ class HomePage(QWidget):
         layout.addLayout(self.header)
         self.metrics=QGridLayout();self.metrics.setSpacing(12);self.metric_cards=[]
         for key,title,callback in [('sales','VENTAS DEL MES',self.open_month_sales),('expenses','GASTOS DEL MES',self.open_month_expenses),('pending','POR COBRAR',self.pending_requested.emit),('cash','TU DINERO',self.open_cash)]:
-            frame=HomeAction();frame.setObjectName('homeMetric');frame.setCursor(Qt.PointingHandCursor);frame.clicked.connect(callback)
+            frame=CardButton();frame.setObjectName('homeMetric');frame.setCursor(Qt.PointingHandCursor);frame.clicked.connect(callback)
             box=QVBoxLayout(frame);box.setContentsMargins(16,14,16,14);box.setSpacing(6)
             caption=label(title);value=label('—','homeMetricValue');detail=label('');change=label('')
             for widget in (caption,value,change,detail):box.addWidget(widget);widget.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -184,11 +174,18 @@ class HomePage(QWidget):
         self.chart_notice.setText(f"{month}: {data['today'].day} de {monthrange(data['today'].year,data['today'].month)[1]} días");self.chart.set_values(data['months'])
         self.products_count.setText(str(data['products']));self.services_count.setText(str(data['services']))
         self.clear_rows(self.attention_rows)
-        if data['pending']:
+        for category, title, action in [('overdue', 'Cobros vencidos', 'Ver vencidos'),
+                                        ('soon', 'Vencen hoy o en los próximos 7 días', 'Ver próximos')]:
+            if data[category]:
+                self.attention_row(title, f"{len(data[category])} por cobrar · {format_cop(data[category + '_total'])}",
+                                   action, lambda checked=False, key=category: self.aging_requested.emit(key),
+                                   category == 'overdue')
+        if data['pending'] and not (data['overdue'] or data['soon']):
             sale=data['pending'][0]
             self.attention_row('Venta '+(sale['invoice_ref'] or '#'+str(sale['id']))+' por cobrar',f"{sale['method_name']} · {sale['sold_on']} · {format_cop(sale['pending_cents'])}",'Recuperar' if sale.get('recovery_pending_cents') else 'Cobrar',lambda checked=False,key=sale['id']:self.sale_requested.emit(key,True),True)
         if data['low_stock']:
-            self.attention_row(f"{len(data['low_stock'])} productos necesitan reposición",'Existencias disponibles iguales o inferiores al mínimo configurado.','Ver inventario',self.inventory_low_requested.emit)
+            count = len(data['low_stock'])
+            self.attention_row('1 producto necesita reposición' if count == 1 else f'{count} productos necesitan reposición','Existencias disponibles iguales o inferiores al mínimo configurado.','Ver inventario',self.inventory_low_requested.emit)
         if data['unpaid']:
             detail=format_cop(data['unpaid_total'])
             if data['next_due']:detail+=' · Vencimiento: '+data['next_due']
@@ -196,12 +193,16 @@ class HomePage(QWidget):
         if missing:self.attention_row('Configura el saldo inicial',f'{missing} cuentas pendientes · Indica cuánto dinero había al comenzar','Configurar',self.accounts_requested.emit)
         if data['reminders']:self.attention_row('Revisa tus tarjetas',' · '.join(r['text'] for r in data['reminders']),'Ver',self.money_requested.emit)
         if not self.attention_rows.count():self.attention_rows.addWidget(label('No hay asuntos pendientes por atender.'))
-        self.clear_rows(self.recent_rows);self.recent_text.setVisible(not data['recent']);self.recent_text.setText('Aún no has registrado ventas.')
-        for sale in data['recent']:
-            button=HomeAction();button.setObjectName('homeRecent');button.setCursor(Qt.PointingHandCursor)
-            row=QHBoxLayout(button);row.setContentsMargins(8,8,8,8)
-            values=[sale['sold_on'],'Venta '+(sale['invoice_ref'] or '#'+str(sale['id'])),sale['method_name'],'Por recuperar' if sale.get('recovery_pending_cents') else 'Saldada por devolución' if sale.get('settled_by_return') else 'Recibido parcialmente' if sale.get('partial') else 'Recibido' if sale['received'] else 'Pendiente',format_cop(sale['total_cents'])]
-            for i,text in enumerate(values):
-                cell=label(text);cell.setAttribute(Qt.WA_TransparentForMouseEvents);row.addWidget(cell,1 if i in (1,2) else 0)
-                if i==3:cell.setStyleSheet('color:'+('#137844' if sale['received'] and not sale.get('recovery_pending_cents') else '#975d00')+';background:'+('#ddf5e8' if sale['received'] and not sale.get('recovery_pending_cents') else '#fff0cd')+';border-radius:9px;padding:4px 8px;')
-            button.setAccessibleName(' · '.join(values));button.setToolTip(sale['customer_name']+' · Abrir detalle');button.clicked.connect(lambda checked=False,key=sale['id']:self.sale_requested.emit(key,False));self.recent_rows.addWidget(button)
+        self.show_recent_sales(data['recent'])
+
+    def show_recent_sales(self, sales):
+        self.clear_rows(self.recent_rows)
+        self.recent_text.setVisible(not sales)
+        self.recent_text.setText('Aún no has registrado ventas.')
+        if not sales:
+            return
+
+        for sale, button in recent_sale_buttons(self.recent_sales, sales):
+            button.setToolTip(sale['customer_name'] + ' · Abrir detalle')
+            button.clicked.connect(lambda checked=False, key=sale['id']: self.sale_requested.emit(key, False))
+            self.recent_rows.addWidget(button)

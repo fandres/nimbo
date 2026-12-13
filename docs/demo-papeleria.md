@@ -1,9 +1,24 @@
 # Papel y Punto: demostración y guion de pruebas
 
 Todos los nombres, precios y operaciones son ficticios. Los precios son ejemplos,
-no cotizaciones. Esta demostración local para Linux utiliza el código actual.
+no cotizaciones.
 
-## Abrir y reiniciar
+## Probar desde Nimbo 0.9 RC4
+
+En el primer inicio elige **Probar la papelería de ejemplo**. Si ya usas Nimbo,
+entra en **Configuración → General → Mi negocio → Explorar la papelería de ejemplo**.
+La papelería se genera en tu equipo sin descargar otros archivos ni restaurar un ZIP.
+
+La franja amarilla identifica la demostración. **Salir de la demo** te devuelve a
+la bienvenida o al negocio que tenías abierto. Los cambios se conservan al volver
+a entrar. **Reiniciar demo** solicita confirmación y crea una sesión con fechas
+actualizadas. La sesión anterior queda en la carpeta local `Demostracion`.
+
+La base, los documentos, el logo y las preferencias de prueba son independientes.
+La opción de copias de seguridad está oculta durante la demostración para evitar
+confundir los archivos del ejemplo con los del negocio real.
+
+## Abrir desde el código fuente en Linux
 
 Desde la carpeta del proyecto:
 
@@ -30,7 +45,8 @@ Los datos y ajustes se guardan en `build/demo-papeleria/session-…/`;
   los gastos pagados modifican esos saldos.
 - Treinta y seis gastos: arriendo, internet, energía y agua, publicidad, transporte
   y materiales. Publicidad ($35.000) y materiales ($75.000) pendientes en el último mes.
-- Dos ventas pendientes de cobro y un gasto incompleto de bolsas por $18.000.
+- Dos ventas con saldo por cobrar, una con abono de $24.000 y otra con vencimiento próximo.
+- Cuadernos por debajo del mínimo de reposición y un gasto incompleto de bolsas por $18.000.
 - Sin IVA, retenciones ni comisiones para mantener sencillo el primer video.
   Las funciones siguen disponibles para pruebas posteriores.
 
@@ -57,18 +73,18 @@ La impresión se ofrece como servicio; no consume papel automáticamente.
 5. **Ingreso rápido de gastos (60 s).** Agregar transporte $12.000 y bolsas
    $18.000. Dejar una fila incompleta, guardarla y mostrar la advertencia roja.
    Completarla después; comprobar que se registra una sola vez.
-6. **Informes y respaldo (60 s).** Filtrar el mes, mostrar vista previa y exportar
-   PDF. Crear una copia de seguridad de la demostración.
+6. **Informes (60 s).** Filtrar el mes, mostrar la vista previa y exportar
+   el PDF. Salir de la demostración y mostrar cómo volver a ella.
 
 ## Lista de verificación manual
 
-- Abrir demo y negocio real por separado; comprobar rótulo DEMOSTRACIÓN.
+- Abrir demo y negocio real por separado; comprobar la franja de demostración.
 - Cambiar un ajuste en la demo y comprobar que no cambia el negocio real.
 - Verificar los cambios de cantidades y saldo de los pasos 2–5.
 - Confirmar que los gastos incompletos no mueven dinero.
 - Cerrar y volver a abrir: conservar lo ingresado.
 - Reiniciar: recuperar los datos iniciales en una nueva carpeta.
-- Restaurar un respaldo solo dentro de la demostración.
+- Comprobar que el negocio real conserva su nombre, logo y movimientos.
 
 Pruebas automatizadas: `tests/test_demo.py` comprueba integridad, existencias,
 saldo positivo, pendientes, protección contra sobrescritura, reinicio y fechas

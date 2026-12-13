@@ -6,7 +6,7 @@ from .form_validation import check, required, amount_issue, rate_issue
 from ..sales import PaymentMethod, Account, money
 from ..storage import StorageError
 from ..catalog import ValidationError
-from .sales_widgets import note, cents_text, error_text
+from .sales_widgets import AmountEdit, SelectAllEdit, note, cents_text, error_text
 from .carriers_editor import CarriersEditor
 from .preferences import DisplayPreferences
 
@@ -24,7 +24,7 @@ class SettingsEditor(QWidget):
         form=QFormLayout();self.name=QLineEdit();self.enabled=QCheckBox('Habilitada');self.enabled.setChecked(True)
         form.addRow('Nombre',self.name)
         if methods:
-            self.provider=QLineEdit();self.rate=QLineEdit('0');self.fixed=QLineEdit('0');self.placement=QComboBox();self.placement.addItem('Principal','primary');self.placement.addItem('Adicional','additional');self.received=QCheckBox('Proponer dinero recibido al elegirla')
+            self.provider=QLineEdit();self.rate=QLineEdit('0');self.fixed=AmountEdit('0');self.placement=QComboBox();self.placement.addItem('Principal','primary');self.placement.addItem('Adicional','additional');self.received=QCheckBox('Proponer dinero recibido al elegirla')
             self.tiers=();self.tiers_button=QPushButton('Tarifas por monto · 0');self.tiers_button.clicked.connect(self.edit_tiers)
             form.addRow(self.tiers_button)
             form.addRow('Proveedor (opcional)',self.provider);form.addRow('Comisión %',self.rate);form.addRow('Cargo fijo · COP',self.fixed);form.addRow('En venta rápida',self.placement);form.addRow(self.received)
@@ -150,9 +150,8 @@ class SettingsPage(QWidget):
         for control,area in ((self.vat_sales,'sales'),(self.vat_purchases,'purchases')):
             control.setChecked(self.preferences.vat_default(area));iva_box.addWidget(control)
             control.toggled.connect(lambda checked,a=area:self._save_vat_preference(a,checked))
-        from .sales_widgets import AmountEdit
         iva_box.addWidget(note('Tarifa inicial de IVA en compras · %'))
-        self.purchase_vat_rate=AmountEdit(str(self.preferences.purchase_vat_rate()))
+        self.purchase_vat_rate=SelectAllEdit(str(self.preferences.purchase_vat_rate()))
         self.purchase_vat_rate.setMaximumWidth(140)
         iva_box.addWidget(self.purchase_vat_rate)
         save_purchase_rate=QPushButton('Guardar tarifa de compras')

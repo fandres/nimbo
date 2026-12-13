@@ -8,6 +8,9 @@ from .expenses_schema import migrate_expenses
 from .money_schema import migrate_money
 
 
+SCHEMA_VERSION = 37
+
+
 def backup_database(connection, path):
     target = path.with_name(path.name + '.backup-' + uuid4().hex)
     with closing(sqlite3.connect(target)) as backup:
@@ -81,9 +84,9 @@ def open_database(path: Path):
         connection.execute('PRAGMA foreign_keys=ON')
         connection.create_function('casefold',1,str.casefold,deterministic=True)
         version = connection.execute('PRAGMA user_version').fetchone()[0]
-        if version > 36:
+        if version > SCHEMA_VERSION:
             raise StorageError('Esta base pertenece a una versión más reciente. Actualiza la aplicación.')
-        if version < 36:
+        if version < SCHEMA_VERSION:
             if existing_data:
                 backup_database(connection,path)
             # One outer transaction covers every migration, including old catalog schemas.
@@ -217,6 +220,10 @@ def open_database(path: Path):
                 if connection.execute('PRAGMA user_version').fetchone()[0] == 35:
                     from .monthly_expenses import migrate_monthly
                     migrate_monthly(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 36:
+                    if 'due_on' not in {r[1] for r in connection.execute('PRAGMA table_info(sales)')}:
+                        connection.execute('ALTER TABLE sales ADD COLUMN due_on TEXT')
+                    connection.execute('PRAGMA user_version=37')
         connection.execute('SELECT id,code FROM products LIMIT 0')
         return connection
     except (OSError, sqlite3.Error, StorageError) as error:

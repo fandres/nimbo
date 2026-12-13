@@ -3,6 +3,7 @@ from PySide6.QtCore import QDate, QEvent, Qt, QPointF, Signal
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QLineEdit, QDateEdit, QComboBox, QLabel, QStyle, QStyleOptionSpinBox
 from ..catalog import ValidationError
+from .amount_format import AmountFormatter, ungroup
 
 
 def amount(value=0):
@@ -97,7 +98,7 @@ class ToggleSwitch(QCheckBox):
             painter.setBrush(Qt.NoBrush);painter.setPen(QPen(QColor('#537BE3'),1,Qt.DotLine));painter.drawRoundedRect(self.rect().adjusted(0,0,-1,-1),4,4)
 
 
-class AmountEdit(QLineEdit):
+class SelectAllEdit(QLineEdit):
     """El primer clic al entrar selecciona el importe; el siguiente permite editarlo."""
     def focusInEvent(self, event):
         super().focusInEvent(event)
@@ -115,6 +116,26 @@ class AmountEdit(QLineEdit):
         if getattr(self, '_select_on_release', False) and event.button() == Qt.LeftButton:
             self.selectAll()
             self._select_on_release = False
+
+
+class AmountEdit(SelectAllEdit):
+    def __init__(self, text='', parent=None):
+        super().__init__(parent)
+        self.setValidator(AmountFormatter(self))
+        self.setText(text)
+
+    def keyPressEvent(self, event):
+        if (event.key() in (Qt.Key_Backspace, Qt.Key_Delete) and not event.modifiers()
+                and not self.hasSelectedText() and not self.isReadOnly()):
+            pos = self.cursorPosition()
+            text = self.text()
+            if ungroup(text) == text:
+                return super().keyPressEvent(event)
+            if event.key() == Qt.Key_Backspace and pos and text[pos-1] == '.':
+                self.setCursorPosition(pos-1)
+            elif event.key() == Qt.Key_Delete and text[pos:pos+1] == '.':
+                self.setCursorPosition(pos+1)
+        super().keyPressEvent(event)
 
 
 def shipping_method_combo():

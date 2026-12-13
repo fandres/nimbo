@@ -5,6 +5,8 @@ from PySide6.QtWidgets import (
 )
 
 from .form_validation import check
+from .sales_widgets import AmountEdit
+from .amount_format import ungroup
 from ..catalog import Product, ProductInput, ValidationError, validate_product
 
 
@@ -37,10 +39,10 @@ class ProductDialog(QDialog):
         hint.setWordWrap(True)
         layout.addWidget(hint)
         layout.addSpacing(12)
-        self.code, self.name, self.price = QLineEdit(), QLineEdit(), QLineEdit()
+        self.code, self.name, self.price = QLineEdit(), QLineEdit(), AmountEdit()
         self.code.setPlaceholderText('Ej. 010')
         self.name.setPlaceholderText('Nombre del producto o servicio')
-        self.price.setPlaceholderText('Ej. 1500000,00')
+        self.price.setPlaceholderText('Ej. 1.500.000,00')
         self.kind = QComboBox()
         self.kind.addItem('Producto', 'product')
         self.kind.addItem('Servicio', 'service')
@@ -127,7 +129,7 @@ class ProductDialog(QDialog):
 
     def product_input(self) -> ProductInput:
         return ProductInput(self.code.text(), self.name.text(), self.kind.currentData(),
-                            self.price.text(), self.active.isChecked(), self.brand.currentText(), self.subtype.currentText())
+                            ungroup(self.price.text().strip()), self.active.isChecked(), self.brand.currentText(), self.subtype.currentText())
 
     def show_errors(self, errors: dict[str, str]):
         for key, label in self.errors.items():

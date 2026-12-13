@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QDialog, QWidget, QFrame, QVBoxLayout, QHBoxLayou
     QMessageBox, QInputDialog, QTextEdit)
 from .form_validation import required_reason, check, required, rate_issue
 from .preferences import DisplayPreferences
-from .sales_widgets import ToggleSwitch, AmountEdit
+from .sales_widgets import ToggleSwitch, SelectAllEdit
 from ..purchases import apply_invoice_vat, line_base_cop
 from ..purchases import (PurchaseDraft, PurchaseLineInput, PurchaseCostInput,
                         calculate_purchase_totals, convert_to_cop, preview_purchase_totals, line_original_total)
@@ -42,8 +42,9 @@ def section(title):
 class PurchaseDialog(QDialog):
     saved=Signal(int)
 
-    def __init__(self,catalog,purchases,parent=None,purchase_id=None):
+    def __init__(self,catalog,purchases,parent=None,purchase_id=None,preferences=None):
         super().__init__(parent)
+        self.preferences = preferences or DisplayPreferences()
         self.catalog=catalog; self.purchases=purchases; self.purchase_id=purchase_id
         self.cost_definitions=PurchaseConceptsRepository(catalog.connection).definitions()
         if purchase_id:
@@ -113,7 +114,7 @@ class PurchaseDialog(QDialog):
         self.invoice_vat_enabled.setAccessibleName('Separar IVA del total')
         iva_row.addWidget(self.invoice_vat_enabled)
         iva_row.addWidget(note('Separar IVA del total'))
-        self.invoice_vat_rate=AmountEdit(str(DisplayPreferences().purchase_vat_rate()))
+        self.invoice_vat_rate=SelectAllEdit(str(self.preferences.purchase_vat_rate()))
         self.invoice_vat_rate.setMaximumWidth(76)
         self.invoice_vat_rate.setStyleSheet('padding: 3px 8px;')
         self.invoice_vat_rate.setAccessibleName('Tarifa de IVA del total')
@@ -325,7 +326,7 @@ class PurchaseDialog(QDialog):
             products=self.catalog.list_products(kind='product',active=True)
             self.product_names.update({p.id:p.code+' · '+p.name for p in products})
             line=self.lines[index] if index is not None else None
-            self.line_dialog=PurchaseLineDialog(products,line,self.names.get(line.line_id,'Producto histórico') if line else '',self)
+            self.line_dialog=PurchaseLineDialog(products,line,self.names.get(line.line_id,'Producto histórico') if line else '',self,self.preferences)
             dialog=self.line_dialog
             def validate_line(candidate):
                 lines=list(self.lines)

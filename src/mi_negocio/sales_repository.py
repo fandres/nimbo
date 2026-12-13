@@ -11,7 +11,8 @@ from .withholding import deducted
 from .vat import sale_line_amounts
 from .commissions import effective_fee, decode_tiers, validate_fee
 from .sales import calculate_totals, validate_sale, check_cents, SalesFilter, informative_withholding, SHIPPING_PAYMENT_KINDS
-from .storage import StorageError, operation
+from .receivables import matches_aging
+from .storage import FieldError, StorageError, operation
 
 
 class SalesRepository:
@@ -88,6 +89,15 @@ class SalesRepository:
         if card and (not allow_card or not self.connection.execute('SELECT enabled FROM credit_card_settings WHERE id=1').fetchone()[0]):
             raise StorageError('Para usar esta tarjeta activa su control y selecciona pago con tarjeta crédito.')
 
+    def _collection_account(self, key, account_kind):
+        try:
+            self._account(key)
+        except StorageError as exc:
+            raise FieldError('account', str(exc)) from exc
+        if account_kind == 'bank' and self.connection.execute(
+                'SELECT kind FROM accounts WHERE id=?', (key,)).fetchone()[0] != 'bank':
+            raise FieldError('account', 'Para esta forma de pago elige una cuenta bancaria o billetera.')
+
     def _get(self, key):
         row=self.connection.execute('SELECT s.*, a.name AS account_name FROM sales s JOIN accounts a ON a.id=s.destination_account_id WHERE s.id=?',(key,)).fetchone()
         if row is None: raise StorageError('La venta no existe.')
@@ -143,7 +153,10 @@ class SalesRepository:
         validate_sale(draft)
         if initial_payment_cents is not None and receipt is None:raise StorageError('El abono inicial necesita fecha, cuenta y datos del cobro.')
         if not request_id: raise StorageError('Falta el identificador de guardado.')
-        payload=json.dumps([asdict(draft),asdict(expected_method),asdict(receipt) if receipt else None,asdict(shipping_payment) if shipping_payment else None],default=str,sort_keys=True)
+        request = asdict(draft)
+        if draft.due_on is None:
+            request.pop('due_on')  # Conservar los reintentos de ventas anteriores al esquema 37.
+        payload=json.dumps([request,asdict(expected_method),asdict(receipt) if receipt else None,asdict(shipping_payment) if shipping_payment else None],default=str,sort_keys=True)
         if initial_payment_cents is not None:payload=json.dumps([json.loads(payload),{'initial_payment_cents':initial_payment_cents}],sort_keys=True)
         with operation(self.connection):
             existing=self.connection.execute('SELECT id,request_payload FROM sales WHERE request_id=?',(request_id,)).fetchone()
@@ -158,9 +171,7 @@ class SalesRepository:
             snapshot=(method['name'],method['provider'],Decimal(method['rate_percent']),method['fixed_cents'],method['placement'],bool(method['default_received']),method['account_kind'],decode_tiers(method['tiers_json']))
             expected=(expected_method.name,expected_method.provider,expected_method.rate_percent,expected_method.fixed_cents,expected_method.placement,expected_method.default_received,expected_method.account_kind,expected_method.tiers)
             if snapshot!=expected: raise StorageError('Cambió la configuración de pago. Actualiza las opciones y revisa los importes.')
-            self._account(draft.destination_account_id)
-            if method['account_kind']=='bank' and self.connection.execute('SELECT kind FROM accounts WHERE id=?',(draft.destination_account_id,)).fetchone()[0]!='bank':
-                raise StorageError('Para esta forma de pago elige una cuenta bancaria o billetera.')
+            self._collection_account(draft.destination_account_id, method['account_kind'])
             base=calculate_totals(draft.lines,draft.shipping_charged_cents,draft.shipping_cost_cents,Decimal(0),0,vat_enabled=draft.vat_enabled,vat_rate=draft.vat_rate,vat_included=draft.vat_included)
             rate,fixed=draft.commission_override if draft.commission_override is not None else effective_fee(expected_method,base.total_cents)
             validate_fee(rate,fixed)
@@ -168,8 +179,8 @@ class SalesRepository:
             values=(request_id,payload,draft.sold_on.isoformat(),draft.invoice_ref.strip(),draft.method_id,method['name'],method['provider'],str(rate),fixed,draft.destination_account_id,int(draft.shipping_enabled),draft.shipping_charged_cents,draft.shipping_cost_cents,totals.subtotal_cents,totals.total_cents,totals.commission_cents)
             next_id=self.connection.execute('SELECT MAX(last_id,(SELECT COALESCE(MAX(id),0) FROM sales))+1 FROM sale_id_sequence WHERE id=1').fetchone()[0]
             self.connection.execute('UPDATE sale_id_sequence SET last_id=? WHERE id=1',(next_id,))
-            values=(next_id,)+values
-            key=self.connection.execute('INSERT INTO sales(id,request_id,request_payload,sold_on,invoice_ref,method_id,method_name,provider,rate_percent,fixed_cents,destination_account_id,shipping_enabled,shipping_charged_cents,shipping_cost_cents,subtotal_cents,total_cents,commission_cents) VALUES('+','.join('?' for _ in values)+')',values).lastrowid
+            values=(next_id, draft.due_on.isoformat() if draft.due_on else None)+values
+            key=self.connection.execute('INSERT INTO sales(id,due_on,request_id,request_payload,sold_on,invoice_ref,method_id,method_name,provider,rate_percent,fixed_cents,destination_account_id,shipping_enabled,shipping_charged_cents,shipping_cost_cents,subtotal_cents,total_cents,commission_cents) VALUES('+','.join('?' for _ in values)+')',values).lastrowid
             self.connection.execute('UPDATE sales SET vat_enabled=?,vat_rate=?,vat_included=?,base_cents=?,vat_cents=? WHERE id=?',(int(draft.vat_enabled),str(draft.vat_rate),int(draft.vat_included),totals.base_cents,totals.vat_cents,key))
             snapshot_policy(self.connection,key)
             self.connection.execute('UPDATE sales SET withholding_deducted=1 WHERE id=?',(key,))
@@ -203,7 +214,26 @@ class SalesRepository:
         if commission is None:
             commission=sale['receipt']['commission_cents'] if sale['receipt'] else sale['commission_cents']
         if commission+deducted(proposed)>sale['total_cents']:
-            raise StorageError('La comisión y la retención superan el total cobrado.')
+            raise FieldError('commission', 'La comisión y la retención superan el total cobrado.')
+
+    def update_due_date(self, sale_id, due_on, *, expected_sale):
+        with operation(self.connection):
+            self._require_permission('edit')
+            before = self._editable(sale_id)
+            if before != expected_sale:
+                raise StorageError('La venta cambió. Vuelve a abrirla antes de ajustar el vencimiento.')
+            if before['pending_cents'] <= 0:
+                raise StorageError('Esta venta ya no tiene saldo pendiente.')
+            if due_on is not None and (type(due_on) is not date or due_on.isoformat() < before['sold_on']):
+                raise StorageError('El vencimiento debe ser igual o posterior a la venta.')
+            value = due_on.isoformat() if due_on else None
+            if before['due_on'] == value:
+                return before
+            self.connection.execute('UPDATE sales SET due_on=? WHERE id=?', (value, sale_id))
+            after = self._get(sale_id)
+            self.connection.execute('INSERT INTO sale_revisions(sale_id,created_at,before_json,after_json) VALUES(?,?,?,?)',
+                (sale_id, datetime.now(timezone.utc).isoformat(), json.dumps(before), json.dumps(after)))
+            return after
 
     def update_commission(self,sale_id,amount_cents,*,expected_sale=None):
         with operation(self.connection):
@@ -212,7 +242,7 @@ class SalesRepository:
             if expected_sale is not None and sale!=expected_sale:raise StorageError('La venta cambió. Vuelve a abrir para revisar los datos.')
             if sale['receipt']:raise StorageError('La comisión está distribuida entre los cobros; corrige primero sus registros.')
             if type(amount_cents) is not int or amount_cents<0 or amount_cents>sale['total_cents']-deducted(sale):
-                raise StorageError('La comisión no puede superar el total después de la retención.')
+                raise FieldError('commission', 'La comisión no puede superar el total después de la retención.')
             self.connection.execute('UPDATE sales SET commission_cents=?,rate_percent=0,fixed_cents=? WHERE id=?',(amount_cents,amount_cents,sale_id))
             after=self._get(sale_id)
             self.connection.execute('INSERT INTO sale_revisions(sale_id,created_at,before_json,after_json) VALUES(?,?,?,?)',
@@ -419,6 +449,7 @@ class SalesRepository:
         with operation(self.connection):
             rows=self.connection.execute('SELECT s.*, a.name AS account_name, r.sale_id IS NOT NULL AS received, COALESCE(r.commission_cents,s.commission_cents) AS actual_commission_cents FROM sales s LEFT JOIN receipts r ON r.sale_id=s.id JOIN accounts a ON a.id=COALESCE(r.account_id,s.destination_account_id)'+(' WHERE '+' AND '.join(clauses) if clauses else '')+' ORDER BY s.sold_on DESC,s.id DESC',args).fetchall()
         result=[]
+        today = date.today()
         for r in rows:
             item=dict(r,withholding_cents=informative_withholding(r['total_cents']) if r['has_withholding'] else 0)
             from .sale_payments import financials
@@ -427,6 +458,8 @@ class SalesRepository:
             item['actual_commission_cents']=terms[0] if terms else r['commission_cents']
             item['original_total_cents']=r['total_cents']
             item['total_cents']=item['net_total_cents']
+            if filters.aging and not matches_aging(item, filters.aging, today):
+                continue
             if filters.partial is not None and bool(item['partial'])!=filters.partial:continue
             if filters.received is False and not item['pending_cents']:continue
             if filters.received is True and (not item['received'] or item['pending_cents']):continue

@@ -3,6 +3,7 @@ from calendar import monthrange
 from datetime import date
 from decimal import Decimal,ROUND_HALF_UP
 from .sales import SalesFilter
+from .receivables import matches_aging
 from .expenses import ExpenseFilter
 from .expenses_repository import ExpensesRepository
 from .money_repository import MoneyRepository
@@ -33,6 +34,8 @@ def home_snapshot(catalog,sales,today=None):
         current=[r for r in rows if r['sold_on']>=str(start)]
         previous=[r for r in rows if str(prior_start)<=r['sold_on']<=str(prior_end)]
         pending=sorted((r for r in rows if r['pending_cents']>0),key=lambda r:(r['sold_on'],r['id']))
+        overdue = [r for r in pending if matches_aging(r, 'overdue', today)]
+        soon = [r for r in pending if matches_aging(r, 'soon', today)]
         expenses=ExpensesRepository(catalog.connection)
         expense_rows=expenses.list_movements(ExpenseFilter(start,today))
         previous_expenses=expenses.list_movements(ExpenseFilter(prior_start,prior_end))
@@ -46,6 +49,8 @@ def home_snapshot(catalog,sales,today=None):
         return dict(today=today,start=start,previous_start=prior_start,previous_end=prior_end,
             sales_total=sum(r['total_cents'] for r in current),sales_count=len(current),sales_previous=sum(r['total_cents'] for r in previous),
             expenses_total=sum(r['amount_cents'] for r in expense_rows),expenses_previous=sum(r['amount_cents'] for r in previous_expenses),expenses_estimated=any(r['estimated'] for r in expense_rows+previous_expenses),
+            overdue=overdue, overdue_total=sum(r['pending_cents'] for r in overdue),
+            soon=soon, soon_total=sum(r['pending_cents'] for r in soon),
             pending_total=sum(r['pending_cents'] for r in pending),pending=pending,unpaid=unpaid,
             unpaid_total=sum(r['amount_cents'] for r in unpaid),next_due=min((r['due_on'] for r in unpaid if r['due_on']),default=None),
             money=money,months=months,recent=rows[:3],products=sum(p.kind=='product' for p in products),services=sum(p.kind=='service' for p in products),

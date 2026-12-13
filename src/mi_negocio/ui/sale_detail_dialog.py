@@ -4,11 +4,11 @@ from .attachments_dialog import attachment_button
 from PySide6.QtCore import Signal, QDate, Qt
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QPushButton,
     QLineEdit,QScrollArea,QWidget,QCheckBox,QFrame,QGridLayout,QListWidget,QInputDialog,QMessageBox,QPlainTextEdit)
-from .form_validation import check, choice, amount_issue, required
+from .form_validation import clear_field, show_field_error, check, choice, amount_issue, required
 from ..sales import ReceiptInput,ShippingPaymentInput,money,SaleLineInput,calculate_totals
 from decimal import Decimal
 import json
-from ..storage import StorageError
+from ..storage import FieldError, StorageError
 from ..catalog import ValidationError
 from .sales_widgets import note,amount,date_edit,account_combo,error_text,shipping_method_combo,cents_text
 from .sale_summary import SaleSummary
@@ -87,6 +87,10 @@ class SaleDetailDialog(QDialog):
         receipt.addWidget(self.add_payment_button);receipt.addWidget(self.payment_history_button)
         self.add_payment_button.clicked.connect(self.add_payment)
         self.payment_history_button.clicked.connect(self.show_payments)
+        self.due_button = QPushButton()
+        self.due_button.setObjectName('quietAction')
+        self.due_button.clicked.connect(self.edit_due_date)
+        receipt.addWidget(self.due_button)
         receipt.addStretch()
         shipping=section('3 · Envío')
         self.shipping_info=note(f'Transportadora: {self.sale["carrier_name"] or "Sin especificar"}\nDestino: {self.sale["destination_city"] or "Sin especificar"}');shipping.addWidget(self.shipping_info)
@@ -119,6 +123,21 @@ class SaleDetailDialog(QDialog):
         self.shipping_account.currentIndexChanged.connect(self.update_state)
         self.payment_method.currentIndexChanged.connect(self.payment_method_changed)
         self.load_saved_state();self.arrange_sections()
+
+    def edit_due_date(self):
+        from .sale_due_date import DueDateDialog
+        dialog = DueDateDialog(self.sales, self.sale, self)
+        if dialog.exec():
+            self.sale = dialog.sale
+            self.update_due_button()
+            self.saved.emit(self.sale_id)
+
+    def update_due_button(self):
+        due = self.sale['due_on']
+        self.due_button.setVisible(not self.sale['cancelled_at'] and self.sale['pending_cents'] > 0)
+        self.due_button.setEnabled(self.sales.permissions()['edit'])
+        self.due_button.setText('Vence el ' + QDate.fromString(due, 'yyyy-MM-dd').toString('dd/MM/yyyy')
+                                + ' · Cambiar' if due else 'Asignar vencimiento')
 
     def refresh_payments(self,*args):
         self.sale=self.sales.get(self.sale_id);self.load_saved_state();self.saved.emit(self.sale_id)
@@ -165,6 +184,7 @@ class SaleDetailDialog(QDialog):
             self.tracking.setText(self.sale['tracking_number']);self.tracking.setEnabled(True)
 
     def payment_method_changed(self):
+        clear_field(self.account)
         try:
             self.commission.setText(cents_text(self.preview_sale()['commission_cents']))
             self.error.hide();self.update_summary()
@@ -178,6 +198,7 @@ class SaleDetailDialog(QDialog):
         combo.setCurrentIndex(max(0,index))
 
     def load_saved_state(self):
+        self.update_due_button()
         r=self.sale['receipt'];p=self.sale['shipping_payment']
         self.payment_method.setEnabled(not r and not self.sale['cancelled_at'] and self.sales.permissions()['edit'])
         self.received.setChecked(bool(self.sale['received']));self.received.setEnabled(not r)
@@ -300,6 +321,8 @@ class SaleDetailDialog(QDialog):
                 entries.append(title+': '+ '; '.join(f"{l['quantity']} × {l['code']} · {l['name']} ({format_cop(l['unit_price_cents'])}/u)" for l in data['lines']))
             for key,label in [('invoice_ref','Factura'),('method_name','Forma de pago'),('customer_email','Correo'),('customer_alias','Alias'),('customer_phone','Celular'),('has_withholding','Retención'),('tracking_number','Guía')]:
                 if before[key]!=after[key]:entries.append(f"{label}: {before[key]} → {after[key]}")
+            if before.get('due_on') != after.get('due_on'):
+                entries.append(f"Vencimiento: {before.get('due_on') or 'Sin fecha'} → {after.get('due_on') or 'Sin fecha'}")
             if before.get('receipt')!=after.get('receipt') and after.get('receipt'):
                 paid=after['receipt']
                 entries.append(f"Cobro: {paid['received_on']} · {paid['account_name']} · Comisión: {format_cop(paid['commission_cents'])}")
@@ -400,6 +423,9 @@ class SaleDetailDialog(QDialog):
             self.sale=self.sales.save_detail(self.sale_id,invoice_ref=self.invoice.text(),has_withholding=self.withholding.isChecked(),tracking_number=self.tracking.text(),customer_email=self.customer_email.text(),customer_alias=self.customer_alias.text(),customer_phone=self.customer_phone.text(),receipt=receipt,shipping_payment=shipping,shipping_details=details,lines=self.pending_lines,payment_method=self.payment_method.changed_method(),expected_sale=self.sale)
             self.pending_lines=None
             self.error.hide();self.load_saved_state();self.saved.emit(self.sale_id);self.accept()
+        except FieldError as exc:
+            show_field_error(self, exc, self.error, account=self.account, receipt_date=self.receipt_date,
+                             commission=self.commission, method=self.payment_method)
         except (StorageError,ValidationError) as e:
             self.error.setText(error_text(e));self.error.show()
         finally:self.save.setEnabled(True)

@@ -1,7 +1,7 @@
 """Individual sale collections; immutable amounts and a legacy receipt projection."""
 from datetime import date, datetime, timezone
 import json
-from .storage import StorageError
+from .storage import FieldError, StorageError
 from .withholding import deducted
 
 
@@ -62,9 +62,9 @@ def financials(c,sale):
 
 
 def quote(c,sale,amount,commission=None):
-    if type(amount) is not int or amount<=0:raise StorageError('Indica un importe de abono mayor que cero.')
+    if type(amount) is not int or amount<=0:raise FieldError('amount', 'Indica un importe de abono mayor que cero.')
     state=financials(c,sale);pending=state['collection_pending_cents']
-    if amount>pending:raise StorageError('El abono supera el saldo pendiente de la venta.')
+    if amount>pending:raise FieldError('amount', 'El abono supera el saldo pendiente de la venta.')
     terms=c.execute('SELECT * FROM sale_payment_terms WHERE sale_id=?',(sale['id'],)).fetchone()
     if terms and commission is not None and commission!=terms['commission_cents']:raise StorageError('La comisión total ya quedó fijada con el primer abono.')
     budget=terms['commission_cents'] if terms else sale['commission_cents'] if commission is None else commission
@@ -75,13 +75,13 @@ def quote(c,sale,amount,commission=None):
 
 def payment_allocation(amount,pending,budget,retention,*,collected=0,paid_commission=0,paid_withholding=0):
     """Shared integer-cent preview for existing and not-yet-created sales."""
-    if type(amount) is not int or amount<=0:raise StorageError('Indica un importe de abono mayor que cero.')
-    if amount>pending:raise StorageError('El abono supera el saldo pendiente de la venta.')
-    if type(budget) is not int or budget<0:raise StorageError('Revisa la comisión de la venta.')
+    if type(amount) is not int or amount<=0:raise FieldError('amount', 'Indica un importe de abono mayor que cero.')
+    if amount>pending:raise FieldError('amount', 'El abono supera el saldo pendiente de la venta.')
+    if type(budget) is not int or budget<0:raise FieldError('commission', 'Revisa la comisión de la venta.')
     fee_paid=paid_commission;ret_paid=paid_withholding
     fee_left=max(0,budget-fee_paid);ret_left=max(0,retention-ret_paid)
     base=collected+pending
-    if not collected and budget+retention>base:raise StorageError('La comisión y la retención superan el total por cobrar.')
+    if not collected and budget+retention>base:raise FieldError('commission', 'La comisión y la retención superan el total por cobrar.')
     # Cumulative targets avoid postponing every fractional cent to the final installment.
     # Allocate deductions jointly so rounding never exceeds this installment's capacity.
     target=(budget+retention)*(collected+amount)//base
@@ -110,7 +110,7 @@ def project(c,key):
 
 def add(repo,key,amount,on,account,*,request_id,method_id=None,expected_sale=None,commission=None,require_permission=True):
     c=repo.connection
-    if type(on) is not date:raise StorageError('Selecciona una fecha válida.')
+    if type(on) is not date:raise FieldError('receipt_date', 'Selecciona una fecha válida.')
     if not isinstance(request_id,str) or not request_id or len(request_id)>128:raise StorageError('Falta el identificador de guardado.')
     raw=json.dumps([key,amount,str(on),account,method_id,commission],sort_keys=True)
     old=c.execute('SELECT * FROM sale_payments WHERE request_id=?',(request_id,)).fetchone()
@@ -121,17 +121,15 @@ def add(repo,key,amount,on,account,*,request_id,method_id=None,expected_sale=Non
     if require_permission:repo._require_permission('edit')
     sale=repo._editable(key)
     if expected_sale is not None and sale!=expected_sale:raise StorageError('La venta cambió. Vuelve a abrir el cobro para revisar su saldo.')
-    if not sale['sold_on']<=str(on)<=str(date.today()):raise StorageError('La fecha de cobro debe estar entre la venta y hoy.')
+    if not sale['sold_on']<=str(on)<=str(date.today()):raise FieldError('receipt_date', 'La fecha de cobro debe estar entre la venta y hoy.')
     last_event=c.execute('SELECT MAX(returned_on) FROM customer_returns WHERE sale_id=?',(key,)).fetchone()[0]
     last_payment=max((p['received_on'] for p in sale['payments']),default='')
     last_cancel=c.execute('SELECT MAX(cancelled_on) FROM customer_returns WHERE sale_id=?',(key,)).fetchone()[0]
-    if str(on)<max(last_event or '',last_payment,last_cancel or ''):raise StorageError('El abono debe ser posterior o igual a los cobros y devoluciones registrados.')
-    repo._account(account)
+    if str(on)<max(last_event or '',last_payment,last_cancel or ''):raise FieldError('receipt_date', 'El abono debe ser posterior o igual a los cobros y devoluciones registrados.')
     method_id=method_id if method_id is not None else sale['method_id']
     method=c.execute('SELECT * FROM payment_methods WHERE id=?',(method_id,)).fetchone()
-    if not method or (not method['enabled'] and method_id!=sale['method_id']):raise StorageError('Selecciona una forma de pago activa.')
-    if method['account_kind']=='bank' and c.execute('SELECT kind FROM accounts WHERE id=?',(account,)).fetchone()[0]!='bank':
-        raise StorageError('Para esta forma de pago elige una cuenta bancaria o billetera.')
+    if not method or (not method['enabled'] and method_id!=sale['method_id']):raise FieldError('method', 'Selecciona una forma de pago activa.')
+    repo._collection_account(account, method['account_kind'])
     values=quote(c,sale,amount,commission)
     c.execute('INSERT OR IGNORE INTO sale_payment_terms VALUES(?,?,?)',(key,values['commission_budget'],values['withholding_budget']))
     c.execute('''INSERT INTO sale_payments(sale_id,amount_cents,received_on,account_id,method_id,method_name,

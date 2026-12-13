@@ -14,8 +14,8 @@ import zipfile
 
 from .version import VERSION
 from .storage import StorageError
+from .database import SCHEMA_VERSION
 
-SCHEMA_VERSION = 36
 MAX_FILE = 2 * 1024**3
 MAX_TOTAL = 8 * 1024**3
 MAX_ENTRIES = 100000
@@ -90,6 +90,8 @@ def check_database(path):
         if version>=28:
             tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             for table,columns in expected_schema().items():
+                if version < 37 and table == 'sales':
+                    columns = {k: v for k, v in columns.items() if k != 'due_on'}
                 if version<36 and table.startswith('monthly_expense_'):continue
                 if version<34 and table=='inventory_minimums':continue
                 # Schema 29 only adds these independent draft tables.

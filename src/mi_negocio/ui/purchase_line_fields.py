@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt, QEvent
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QButtonGroup, QPushButton, QCheckBox, QComboBox, QLineEdit
 from .vat_fields import VatFields
 from .purchase_cost_editor import CurrencyFields
-from .sales_widgets import AmountEdit, note, date_edit
+from .sales_widgets import SelectAllEdit, note, date_edit
 
 
 def choice_button(text, group, layout):
@@ -30,7 +30,7 @@ class PurchaseVatFields(VatFields):
         self.rate_19=choice_button('19 %',self.rates,rates)
         self.rate_5=choice_button('5 %',self.rates,rates)
         self.other_rate=choice_button('Otra',self.rates,rates)
-        self.rate=AmountEdit('19');self.rate.setMaximumWidth(95);self.rate.setAccessibleName('Porcentaje de IVA')
+        self.rate=SelectAllEdit('19');self.rate.setMaximumWidth(95);self.rate.setAccessibleName('Porcentaje de IVA')
         rates.addWidget(self.rate);self.hint=note('');rates.addWidget(self.hint,1)
         root.addWidget(self.fields)
         self.group.buttonClicked.connect(self._mode_changed)

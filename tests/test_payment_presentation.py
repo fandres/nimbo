@@ -11,7 +11,12 @@ def test_payment_shortcuts_preview_and_custom_method(qtbot,ctx,tmp_path):
     settings=SettingsRepository(cat.connection)
     dialog=ReceiptDialog(sale['id'],settings,sales,partial=True);qtbot.addWidget(dialog);dialog.show()
     assert not dialog.confirm.isEnabled()
+    qtbot.keyClicks(dialog.payment_amount, '2000,50')
+    assert dialog.payment_amount.text() == '2.000,50'
+    assert dialog.abono_value.text() == '$ 2.000,50'
+    assert dialog.pending_value.text() == '$ 999,50'
     dialog.half_balance.click()
+    assert dialog.payment_amount.text() == '1.500,00'
     assert money(dialog.payment_amount.text())==150000
     assert dialog.pending_value.text()=='$ 1.500,00'
     assert dialog.confirm.isEnabled()

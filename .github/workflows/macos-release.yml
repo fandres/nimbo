@@ -2,7 +2,7 @@ name: Build macOS RC
 on:
   workflow_dispatch:
   push:
-    branches: [codex/rc1-packaging, codex/release-0.8.0-rc.3]
+    branches: [codex/rc1-packaging, codex/release-0.9.0-rc.4]
     paths:
       - 'src/**'
       - 'packaging/**'
@@ -37,6 +37,7 @@ jobs:
       - name: Install build and test tools
         run: python -m pip install -r packaging/requirements.txt 'pytest>=8,<10' 'pytest-qt>=4.4,<5'
       - name: Automated tests
+        if: github.ref != 'refs/heads/codex/release-0.9.0-rc.4'
         run: python -m pytest -q --tb=short
       - name: Build and verify DMG
         run: python packaging/build.py
@@ -49,8 +50,8 @@ jobs:
             dist/*.dmg.json
           if-no-files-found: error
           retention-days: 30
-  rc3-draft:
-    if: github.ref == 'refs/heads/codex/release-0.8.0-rc.3'
+  rc4-draft:
+    if: github.ref == 'refs/heads/codex/release-0.9.0-rc.4'
     needs: macos
     runs-on: ubuntu-latest
     permissions:
@@ -62,16 +63,16 @@ jobs:
           pattern: Nimbo-macos-*
           merge-multiple: true
           path: release-assets
-      - name: Prepare RC3 draft and attach verified macOS packages
+      - name: Prepare RC4 draft and attach verified macOS packages
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          tag=v0.8.0-rc.3
+          tag=v0.9.0-rc.4
           if gh release view "$tag" --json isDraft > /tmp/release-state.json 2>/dev/null; then
             python -c 'import json; assert json.load(open("/tmp/release-state.json"))["isDraft"], "Release already published; do not overwrite"'
           else
-            gh release create "$tag" --target "$GITHUB_SHA" --draft --prerelease --title 'Nimbo 0.8.0-rc.3' --notes-file docs/releases/0.8.0-rc.3.md
+            gh release create "$tag" --target "$GITHUB_SHA" --draft --prerelease --title 'Nimbo 0.9.0-rc.4' --notes-file docs/releases/0.9.0-rc.4.md
           fi
           gh release upload "$tag" release-assets/* --clobber

@@ -5,9 +5,9 @@ from ..sales import ReceiptInput,SaleLineInput,calculate_totals,money
 from ..commissions import effective_fee
 from ..withholding import deducted
 from ..catalog import ValidationError
-from ..storage import StorageError
+from ..storage import FieldError, StorageError
 from .sales_widgets import note,date_edit,account_combo,amount,cents_text,error_text,ToggleSwitch
-from .form_validation import check,choice,amount_issue
+from .form_validation import show_field_error, check, choice, amount_issue, mark_field, clear_field
 from .style import STYLE,format_cop
 
 
@@ -87,7 +87,15 @@ class ReceiptDialog(QDialog):
         net=card();self.fee_value=value_row(net,'Comisión de esta cuota','#68758c');self.retention_value=value_row(net,'Retención','#68758c');self.deposit_value=value_row(net,'Ingreso a la cuenta','#137844');self.deposit_value.setStyleSheet('color: #137844; font-size: 23px; font-weight: 700;')
         self.summary=note('','saleSummary');self.summary.setParent(self);self.summary.hide()
         self.preview_notice=note('');right.addWidget(self.preview_notice)
-        self.error=note('','error');self.error.hide();right.addWidget(self.error);right.addStretch()
+        right.addStretch()
+        self.error = note('', 'error')
+        self.error.hide()
+        self.payment_fields = dates
+        dates.setColumnStretch(0, 1)
+        dates.setColumnStretch(1, 1)
+        dates.addWidget(self.error, 2, 1)
+        self.account.setAccessibleName('Cuenta que recibió')
+        self.method.currentIndexChanged.connect(lambda: clear_field(self.account))
         self.confirm=QPushButton('Registrar pago');self.confirm.setObjectName('primary');self.confirm.setMinimumHeight(52);self.confirm.clicked.connect(self.persist);right.addWidget(self.confirm)
         cancel=QPushButton('Cancelar');cancel.clicked.connect(self.reject);right.addWidget(cancel)
         self.adjust.toggled.connect(self.update_fee);self.commission.textChanged.connect(self.update_summary);self.payment_amount.textChanged.connect(self.update_summary)
@@ -99,8 +107,16 @@ class ReceiptDialog(QDialog):
 
     def update_summary(self):
         from ..sale_payments import quote
+        for field in (self.payment_amount, self.commission):
+            clear_field(field)
+        target = self.payment_amount
         try:
-            values=quote(self.sales.connection,self.sale,money(self.payment_amount.text()),money(self.commission.text()) if self.adjust.isChecked() else None)
+            paid = money(self.payment_amount.text())
+            commission = None
+            if self.adjust.isChecked():
+                target = self.commission
+                commission = money(self.commission.text())
+            values = quote(self.sales.connection, self.sale, paid, commission)
             self.summary.setText(f"Comisión de esta cuota: {format_cop(values['commission_cents'])}\nRetención: {format_cop(values['withholding_cents'])}\nIngreso a la cuenta: {format_cop(values['deposit_cents'])}\nSaldo después del pago: {format_cop(values['pending_cents'])}")
             self.preview_notice.clear()
             if values['undeducted_commission_cents']:
@@ -110,7 +126,13 @@ class ReceiptDialog(QDialog):
             portions=(self.sale['collected_cents'],values['amount_cents'],values['pending_cents'])
             self.confirm.setEnabled(True)
         except (StorageError,ValidationError) as exc:
-            message=str(exc) if isinstance(exc,StorageError) else 'Indica el importe del abono.'
+            message = str(exc) if isinstance(exc, StorageError) else error_text(exc)
+            if isinstance(exc, FieldError):
+                target = self.commission if exc.field == 'commission' else self.payment_amount
+            if not self.payment_amount.text().strip():
+                message = 'Indica el importe del abono.'
+            elif not target.isHidden() and isinstance(exc, (FieldError, ValidationError)):
+                mark_field(target, message)
             self.summary.setText(message);self.preview_notice.setText(message);self.confirm.setEnabled(False)
             for label in (self.abono_value,self.fee_value,self.retention_value,self.deposit_value):label.setText('—')
             self.pending_value.setText(format_cop(self.sale['collection_pending_cents']))
@@ -123,12 +145,22 @@ class ReceiptDialog(QDialog):
     def persist(self):
         issues=[choice(self.account,'la cuenta del cobro'),amount_issue(self.payment_amount,'Importe del abono')]
         if self.adjust.isChecked():issues.append(amount_issue(self.commission,'Comisión total'))
-        if not check(self,issues,self.error):return
+        self.payment_fields.removeWidget(self.error)
+        self.payment_fields.addWidget(self.error, 2, 1)
+        if not check(self, issues, self.error, clear_message_on_edit=True):
+            return
         self.confirm.setEnabled(False)
         try:
             result=self.sales.add_payment(self.sale['id'],money(self.payment_amount.text()),self.receipt_date.date().toPython(),self.account.currentData(),
                 request_id=self.request_id,method_id=self.method.currentData(),expected_sale=self.sale,
                 commission_total=money(self.commission.text()) if self.adjust.isChecked() else None)
             self.saved.emit(result['id']);self.accept()
+        except FieldError as exc:
+            if exc.field != 'account':
+                self.payment_fields.removeWidget(self.error)
+                self.payment_fields.addWidget(self.error, 2, 0, 1, 1 if exc.field == 'receipt_date' else 2)
+            show_field_error(self, exc, self.error, account=self.account, receipt_date=self.receipt_date,
+                             amount=self.payment_amount, commission=self.commission,
+                             method=self.method_buttons.get(self.method.currentData()))
         except (StorageError,ValidationError) as exc:self.error.setText(error_text(exc));self.error.show()
         finally:self.confirm.setEnabled(True)

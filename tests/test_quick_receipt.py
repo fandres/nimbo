@@ -104,3 +104,112 @@ def test_quick_receipt_respects_disabled_edit_permission(setup):
     with pytest.raises(StorageError,match='deshabilitada'):
         sales.confirm_receipt(sale['id'],ReceiptInput(date.today(),1,0),expected_sale=sale)
     assert not sales.get(sale['id'])['received']
+
+
+@pytest.mark.parametrize('partial', [True, False])
+def test_bank_payment_focuses_account_and_allows_retry(qtbot, setup, partial):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QScrollArea
+    from mi_negocio.ui.receipt_dialog import ReceiptDialog
+    _, settings, sales, sale = setup
+    dialog = ReceiptDialog(sale['id'], settings, sales, partial=partial)
+    qtbot.addWidget(dialog)
+    dialog.resize(850, 410)
+    dialog.show()
+    dialog.activateWindow()
+    qtbot.waitExposed(dialog)
+    if partial:
+        dialog.half_balance.click()
+    dialog.method_buttons[2].click()
+    assert dialog.account.currentData() == 1
+    amount = dialog.payment_amount.text()
+    scroll = dialog.findChild(QScrollArea)
+    scroll.ensureWidgetVisible(dialog.confirm)
+    qtbot.mouseClick(dialog.confirm, Qt.LeftButton)
+    qtbot.waitUntil(dialog.account.hasFocus, timeout=500)
+    assert dialog.account.property('invalid')
+    assert 'bancaria' in dialog.error.text()
+    assert dialog.account.toolTip() == dialog.error.text()
+    qtbot.waitUntil(lambda: scroll.viewport().rect().contains(
+        dialog.account.mapTo(scroll.viewport(), dialog.account.rect().center())))
+    assert not sales.get(sale['id'])['received']
+    assert not sales.payment_history(sale['id'])
+    assert dialog.payment_amount.text() == amount
+    dialog.account.setCurrentIndex(dialog.account.findData(2))
+    assert not dialog.account.property('invalid')
+    assert not dialog.error.isVisible()
+    dialog.confirm.click()
+    assert len(sales.payment_history(sale['id'])) == 1
+
+
+def test_receipt_date_error_focuses_day(qtbot, setup):
+    from PySide6.QtCore import QDate
+    from mi_negocio.ui.receipt_dialog import ReceiptDialog
+    _, settings, sales, sale = setup
+    sales.add_payment(sale['id'], 200000, date.today(), 1, request_id='first')
+    dialog = ReceiptDialog(sale['id'], settings, sales)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.activateWindow()
+    qtbot.waitExposed(dialog)
+    dialog.receipt_date.setDate(QDate.currentDate().addDays(-1))
+    dialog.confirm.click()
+    qtbot.waitUntil(dialog.receipt_date.hasFocus, timeout=1000)
+    assert dialog.receipt_date.property('invalid')
+    assert 'posterior' in dialog.error.text()
+    assert len(sales.payment_history(sale['id'])) == 1
+
+
+def test_sale_detail_focuses_invalid_collection_account(qtbot, setup):
+    from mi_negocio.ui.sale_detail_dialog import SaleDetailDialog
+    _, settings, sales, sale = setup
+    dialog = SaleDetailDialog(sale['id'], settings, sales)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.activateWindow()
+    qtbot.waitExposed(dialog)
+    dialog.customer_email.setText('cliente@example.com')
+    dialog.received.setChecked(True)
+    dialog.payment_method.setCurrentIndex(dialog.payment_method.findData(2))
+    dialog.account.setCurrentIndex(dialog.account.findData(1))
+    dialog.persist()
+    assert 'bancaria' in dialog.error.text()
+    qtbot.waitUntil(dialog.account.hasFocus, timeout=1000)
+    assert dialog.account.property('invalid')
+    assert sales.get(sale['id']) == sale
+
+
+def test_receipt_highlights_invalid_preview_without_moving_cursor(qtbot, setup):
+    from mi_negocio.ui.receipt_dialog import ReceiptDialog
+    _, settings, sales, sale = setup
+    dialog = ReceiptDialog(sale['id'], settings, sales, partial=True)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.activateWindow()
+    qtbot.waitUntil(dialog.payment_amount.hasFocus)
+    assert not dialog.payment_amount.property('invalid')
+    qtbot.keyClicks(dialog.payment_amount, '12000')
+    assert dialog.payment_amount.property('invalid') and dialog.payment_amount.hasFocus()
+    assert not dialog.confirm.isEnabled()
+    dialog.half_balance.click()
+    assert not dialog.payment_amount.property('invalid')
+    dialog.adjust.click()
+    dialog.commission.setText('10000')
+    assert dialog.commission.property('invalid') and not dialog.payment_amount.property('invalid')
+    dialog.commission.setText('20')
+    assert not dialog.commission.property('invalid') and dialog.confirm.isEnabled()
+
+
+def test_switching_to_cash_clears_bank_warning(qtbot, setup):
+    from mi_negocio.ui.receipt_dialog import ReceiptDialog
+    _, settings, sales, sale = setup
+    dialog = ReceiptDialog(sale['id'], settings, sales)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.method_buttons[2].click()
+    dialog.confirm.click()
+    assert dialog.account.property('invalid')
+    dialog.method_buttons[1].click()
+    assert not dialog.account.property('invalid')
+    assert not dialog.error.text()
+    assert not sales.payment_history(sale['id'])

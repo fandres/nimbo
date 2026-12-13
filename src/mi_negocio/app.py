@@ -9,6 +9,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from .repository import CatalogRepository, StorageError
 from .instance_lock import DatabaseInstanceLock, InstanceAlreadyRunning, InstanceLockError
 from .ui.main_window import MainWindow
+from .ui.welcome import WelcomeDialog
+from .ui.preferences import DisplayPreferences
 from .backup_archive import BackupError
 from .backup_restore import recover_restore, apply_restore
 from .backup_preferences import BackupPreferences
@@ -64,9 +66,28 @@ def main() -> int:
         with DatabaseInstanceLock(directory / 'catalog.sqlite3') as guard:
             preferences=BackupPreferences()
             recovery=recover_restore(guard.database_path,preferences.apply)
+            # Las instalaciones anteriores ya tienen base, incluso si está vacía.
+            pending = directory / '.bienvenida'
+            if not guard.database_path.exists():
+                pending.touch()
             repository = CatalogRepository(guard.database_path)
             pending_restore=False
             try:
+                if pending.is_file() and guard.database_path.is_file():
+                    welcome = WelcomeDialog(repository.connection, DisplayPreferences(preferences.settings), directory)
+                    try:
+                        welcome.finished.connect(application.quit)
+                        welcome.show()
+                        application.exec()
+                        if not welcome.result():
+                            return 0
+                        pending.unlink()
+                        if welcome.restore_pending:
+                            repository.close()
+                            apply_restore(guard.database_path, preferences.apply)
+                            repository = CatalogRepository(guard.database_path)
+                    finally:
+                        welcome.deleteLater()
                 window = MainWindow(repository, directory / 'logo.png')
                 def request_restore():
                     nonlocal pending_restore
@@ -79,7 +100,6 @@ def main() -> int:
                 def startup():
                     if recovery:QMessageBox.information(window,'Recuperación de datos',recovery)
                     window.settings_page.backup_page.automatic_backup()
-                    window.offer_inventory_setup()
                 QTimer.singleShot(0,startup)
                 result=application.exec()
             finally:

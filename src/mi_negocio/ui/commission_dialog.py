@@ -3,8 +3,9 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QDialog,QVBoxLayout,QPushButton
 from .sales_widgets import note,amount,error_text
 from .style import STYLE,format_cop
+from .form_validation import check, amount_issue, show_field_error
 from ..sales import money
-from ..storage import StorageError
+from ..storage import FieldError, StorageError
 from ..catalog import ValidationError
 
 
@@ -24,7 +25,11 @@ class CommissionDialog(QDialog):
         close=QPushButton('Cancelar');root.addWidget(close);close.clicked.connect(self.reject)
 
     def persist(self):
+        if not check(self, [amount_issue(self.amount, 'Comisión')], self.error):
+            return
         try:
             self.sales.update_commission(self.sale_id,money(self.amount.text()),expected_sale=self.sale)
             self.saved.emit(self.sale_id);self.accept()
+        except FieldError as exc:
+            show_field_error(self, exc, self.error, commission=self.amount)
         except (StorageError,ValidationError) as error:self.error.setText(error_text(error))

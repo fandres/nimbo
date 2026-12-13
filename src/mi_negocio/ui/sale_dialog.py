@@ -9,14 +9,15 @@ from ..commissions import effective_fee,validate_fee
 from dataclasses import replace
 from PySide6.QtCore import Qt, Signal, QDate, QEvent, QTimer
 from PySide6.QtWidgets import (QDialog,QFrame,QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QGridLayout,QScrollArea,QPushButton,QComboBox,QCheckBox,QTableWidget,QTableWidgetItem,QHeaderView,QLineEdit,QButtonGroup,QAbstractItemView,QCompleter)
-from .form_validation import check, required, choice, amount_issue, rate_issue
+from .form_validation import show_field_error, check, required, choice, amount_issue, rate_issue
 from ..sales import SaleLineInput,SaleDraft,ReceiptInput,ShippingPaymentInput,calculate_totals,money,informative_withholding
 from ..catalog import ValidationError
-from ..storage import StorageError
+from ..storage import FieldError, StorageError
 from .style import STYLE,format_cop
+from .sale_due_date import DueDateField
 from .sale_summary import SaleSummary
 from .preferences import DisplayPreferences
-from .sales_widgets import note,amount,date_edit,account_combo,cents_text,error_text,ToggleSwitch,AmountEdit,shipping_method_combo
+from .sales_widgets import note,amount,date_edit,account_combo,cents_text,error_text,ToggleSwitch,SelectAllEdit,shipping_method_combo
 
 
 class SaleDialog(QDialog):
@@ -87,7 +88,7 @@ class SaleDialog(QDialog):
         self.customer_extras_toggle.toggled.connect(self.customer_extras.setVisible)
         self._update_identification_requirement()
         self.product_card,products=card('Productos',left)
-        self.product=QComboBox();self.product.setEditable(True);self.product.setInsertPolicy(QComboBox.NoInsert);self.product.setLineEdit(AmountEdit())
+        self.product=QComboBox();self.product.setEditable(True);self.product.setInsertPolicy(QComboBox.NoInsert);self.product.setLineEdit(SelectAllEdit())
         self.product.lineEdit().setPlaceholderText('Busca por código o nombre');self.product.setToolTip('Selecciona un producto y presiona Enter o Agregar.')
         self.product.addItem('',None);self.products={p.id:p for p in catalog.list_products(active=True)}
         for p in self.products.values():self.product.addItem(p.code+' · '+p.name,p.id)
@@ -147,6 +148,9 @@ class SaleDialog(QDialog):
         pay.addWidget(self.receipt_mode,2,0,1,2)
         self.initial_payment=amount();self.initial_payment.setPlaceholderText('Importe abonado · COP');self.initial_payment.setAccessibleName('Importe del abono inicial · COP');pay.addWidget(self.initial_payment,3,0,1,2)
         payment.addWidget(self.receipt_fields)
+        self.due = DueDateField(self.sold_on.date())
+        self.sold_on.dateChanged.connect(self.due.set_sale_date)
+        payment.addWidget(self.due)
         invoice_frame = QFrame()
         invoice_frame.setObjectName('destinationGroup')
         invoice_layout = QVBoxLayout(invoice_frame)
@@ -560,6 +564,7 @@ class SaleDialog(QDialog):
     def touch_state(self):self.state_touched=True
     def touch_commission(self):self.commission_touched=True;self.recalculate()
     def payment_state(self):
+        self.due.setVisible(not self.received.isChecked() or self.receipt_mode.currentData() == 'partial')
         self.receipt_fields.setVisible(self.received.isChecked())
         self.initial_payment.setVisible(self.received.isChecked() and self.receipt_mode.currentData()=='partial')
         self.receipt_date.setEnabled(self.received.isChecked())
@@ -681,10 +686,13 @@ class SaleDialog(QDialog):
         try:
             if not self.validate_fields():return
             self.totals()
-            draft=SaleDraft(self.sold_on.date().toPython(),self.invoice.text(),tuple(self.lines),self.selected_method.id,self.account.currentData(),self.shipping.isChecked(),money(self.shipping_charged.text()) if self.shipping.isChecked() else 0,money(self.shipping_cost.text()) if self.shipping.isChecked() else 0,customer_name=self.customer.text(),carrier_id=self.carrier.currentData() if self.shipping.isChecked() else None,destination_city=self.city.text() if self.shipping.isChecked() else "",has_withholding=self.withholding.isChecked(),tracking_number=self.tracking.text() if self.shipping.isChecked() else "",customer_identification=self.customer_identification.text(),customer_email=self.customer_email.text(),customer_alias=self.customer_alias.text(),customer_phone=self.customer_phone.text(),**self.vat.values(),commission_override=self._fee(self.totals().total_cents) if self.adjust_fee.isChecked() else None)
+            draft=SaleDraft(self.sold_on.date().toPython(),self.invoice.text(),tuple(self.lines),self.selected_method.id,self.account.currentData(),self.shipping.isChecked(),money(self.shipping_charged.text()) if self.shipping.isChecked() else 0,money(self.shipping_cost.text()) if self.shipping.isChecked() else 0,due_on=None if self.due.isHidden() else self.due.value(),customer_name=self.customer.text(),carrier_id=self.carrier.currentData() if self.shipping.isChecked() else None,destination_city=self.city.text() if self.shipping.isChecked() else "",has_withholding=self.withholding.isChecked(),tracking_number=self.tracking.text() if self.shipping.isChecked() else "",customer_identification=self.customer_identification.text(),customer_email=self.customer_email.text(),customer_alias=self.customer_alias.text(),customer_phone=self.customer_phone.text(),**self.vat.values(),commission_override=self._fee(self.totals().total_cents) if self.adjust_fee.isChecked() else None)
             receipt=ReceiptInput(self.receipt_date.date().toPython(),self.account.currentData(),money(self.commission.text())) if self.received.isChecked() else None
             shipping=ShippingPaymentInput(self.shipping_date.date().toPython(),self.shipping_account.currentData(),self.shipping_method.currentData()) if self.shipping.isChecked() and self.shipping_paid.isChecked() else None
             result=self.sales.create(draft,request_id=self.request_id,expected_method=self.selected_method,receipt=receipt,shipping_payment=shipping,contact_id=self.contact_picker.selected_id,initial_payment_cents=money(self.initial_payment.text()) if self.received.isChecked() and self.receipt_mode.currentData()=='partial' else None)
             self.saved_id=result['id'];self.saved.emit(self.saved_id);self.accept()
+        except FieldError as exc:
+            show_field_error(self, exc, self.error, account=self.account, receipt_date=self.receipt_date,
+                             commission=self.commission, amount=self.initial_payment)
         except (ValidationError,StorageError) as e:self.show_error(error_text(e))
         finally:self.save.setEnabled(self.saved_id is None)

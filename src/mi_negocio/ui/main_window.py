@@ -126,6 +126,9 @@ class MainWindow(QMainWindow):
         if logo_path is not None:
             self.settings_page.business.logo_path=Path(logo_path)
             self.settings_page.business.refresh_preview()
+        from .demo_window import open_demo
+        self.settings_page.business.open_demo.clicked.connect(
+            lambda: open_demo(self, self.settings_page.business.logo_path.parent))
         self.business_logo=label
         self.business_name=brand
         def refresh_business():
@@ -162,6 +165,7 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.settings_page)
         self.home_page.new_sale_requested.connect(self.sales_page.open_new_sale)
         self.home_page.pending_requested.connect(self.open_pending)
+        self.home_page.aging_requested.connect(self.open_pending)
         self.sales_page.sales_changed.connect(self.home_page.refresh_summary)
         self.sales_page.opening_failed.connect(self.show_sale_error)
         self.settings_page.settings_changed.connect(self.sales_page.refresh_accounts)
@@ -197,7 +201,7 @@ class MainWindow(QMainWindow):
         self.inventory_page.changed.connect(self.reports_page.refresh)
         self.inventory_page.changed.connect(self.home_page.refresh_summary)
         from .contacts_page import ContactsPage
-        self.contacts_page=ContactsPage(repository.connection,self)
+        self.contacts_page=ContactsPage(repository.connection,self,preferences)
         self.pages.addWidget(self.contacts_page)
         self.contacts_page.open_sale.connect(self.sales_page.open_sale_detail)
         self.contacts_page.open_purchase.connect(self.purchases_page._open)
@@ -291,9 +295,9 @@ class MainWindow(QMainWindow):
     def open_home_accounts(self):
         self.open_home_money();self.money_page.tabs.setCurrentIndex(2)
 
-    def open_pending(self):
+    def open_pending(self, aging=None):
         self.navigate('sales')
-        self.sales_page.show_pending()
+        self.sales_page.show_pending(aging)
 
     def show_sale_error(self, message):
         if self.pages.currentWidget() is self.home_page:

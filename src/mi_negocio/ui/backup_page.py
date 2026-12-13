@@ -93,12 +93,23 @@ class BackupPage(QWidget):
         if not path:return
         result={}
         def inspect():
-            with TemporaryDirectory(prefix='nimbo-inspect-') as temp:
-                result.update(unpack_backup(path,Path(temp)/'checked'))
+            result.update(inspect_backup(path))
         if not self.run_operation(inspect):return
-        count=sum(name.startswith('Documentos/') for name in result['files'])
-        text=(f"Respaldo del {result.get('created_at','fecha desconocida')} · Nimbo {result.get('app_version','')}\n"
-              f'{count} documentos.\n\nReemplazará los datos actuales; no mezclará registros. Primero se creará una copia completa del estado actual.\nNimbo se cerrará al finalizar y tendrás que volver a abrirlo.\n\n¿Restaurar este respaldo?')
-        if QMessageBox.question(self,'Confirmar restauración',text,QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
+        if not confirm_restore(self, result):return
         if self.run_operation(lambda:prepare_restore(self.connection,path,self.preferences.export())):
             self.restore_requested.emit()
+
+
+def inspect_backup(path):
+    with TemporaryDirectory(prefix='nimbo-inspect-') as temp:
+        return unpack_backup(path, Path(temp) / 'checked')
+
+
+def confirm_restore(parent, result, *, welcome=False):
+    count = sum(name.startswith('Documentos/') for name in result['files'])
+    text = (f"Respaldo del {result.get('created_at', 'fecha desconocida')} · Nimbo {result.get('app_version', '')}\n"
+            f"{count} documentos.\n\nSe reemplazarán los datos actuales luego de crear una copia de seguridad.")
+    if not welcome:
+        text += '\nNimbo se cerrará al finalizar y tendrás que volver a abrirlo.'
+    return QMessageBox.question(parent, 'Confirmar restauración', text + '\n\n¿Restaurar este respaldo?',
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes

@@ -1,11 +1,16 @@
 """Clientes y proveedores con ficha compartida e historial de operaciones."""
+from datetime import date
+from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QLineEdit,
     QCheckBox,QPushButton,QTableWidget,QTableWidgetItem,QHeaderView,QTabBar,
-    QMessageBox,QSplitter,QAbstractItemView)
+    QFileDialog,QMessageBox,QSplitter,QAbstractItemView)
 from ..contacts import ContactsRepository,FIELDS
-from ..storage import StorageError
+from ..storage import StorageError, operation
 from .sales_widgets import note
+from .customer_statement import build_statement
+from .money_report import write_money_pdf
+from .preferences import DisplayPreferences
 from .style import format_cop
 
 
@@ -14,8 +19,9 @@ class ContactsPage(QWidget):
     open_purchase=Signal(int)
     changed=Signal()
 
-    def __init__(self,connection,parent=None):
+    def __init__(self,connection,parent=None,preferences=None):
         super().__init__(parent)
+        self.preferences = preferences or DisplayPreferences()
         self.repository=ContactsRepository(connection);self.current=None;self.rows=[];self.operations=[]
         box=QVBoxLayout(self);box.setContentsMargins(24,18,24,18)
         box.addWidget(note('Contactos','heading'))
@@ -41,7 +47,14 @@ class ContactsPage(QWidget):
         form_box.addLayout(roles)
         save=QPushButton('Guardar contacto');save.setObjectName('primary');save.clicked.connect(self.persist);form_box.addWidget(save)
         self.status=note('');form_box.addWidget(self.status)
-        self.summary=note('Historial');form_box.addWidget(self.summary)
+        header = QHBoxLayout()
+        self.summary = note('Historial')
+        header.addWidget(self.summary, 1)
+        self.statement = QPushButton('Estado de cuenta · PDF')
+        self.statement.setToolTip('Exporta las ventas con saldo pendiente del cliente seleccionado.')
+        self.statement.clicked.connect(self.export_statement)
+        header.addWidget(self.statement)
+        form_box.addLayout(header)
         self.history=QTableWidget(0,4);self.history.setHorizontalHeaderLabels(['Fecha','Operación','Total','Estado'])
         self.history.horizontalHeader().setSectionResizeMode(1,QHeaderView.Stretch)
         self.history.verticalHeader().hide();self.history.verticalHeader().setDefaultSectionSize(44)
@@ -62,11 +75,42 @@ class ContactsPage(QWidget):
                 for j,text in enumerate((r['name']+(' · '+r['alias'] if r['alias'] else ''),r['identification'],r['phone'],'Activo' if r['active'] else 'Archivado')):
                     item=QTableWidgetItem(text);item.setToolTip(text);self.table.setItem(i,j,item)
             self.table.clearSelection();self.table.setCurrentCell(-1,-1)
+            if self.current:
+                for i, row in enumerate(self.rows):
+                    if row['id'] == self.current['id']:
+                        self.table.setCurrentCell(i, 0)
+                        break
             self.table.blockSignals(False)
             if self.current:self.show_history()
         except StorageError as exc:self.status.setText(str(exc))
 
+    def statement_html(self):
+        with operation(self.repository.connection):
+            customer = self.repository.get(self.current['id'])
+            sales, _ = self.repository.history(customer['id'])
+        return build_statement(self.preferences.business_name(), customer, sales, date.today())
+
+    def export_statement(self):
+        if not self.statement.isEnabled():
+            return
+        path, _ = QFileDialog.getSaveFileName(self, 'Estado de cuenta',
+            f"Estado-cliente-{self.current['id']}-{date.today()}.pdf", 'Documento PDF (*.pdf)')
+        if not path:
+            return
+        if not path.lower().endswith('.pdf'):
+            path += '.pdf'
+            if Path(path).exists() and QMessageBox.question(
+                    self, 'Reemplazar informe', '¿Reemplazar el PDF existente?',
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
+        try:
+            write_money_pdf(path, self.statement_html(), title='Nimbo · Estado de cuenta')
+            self.status.setText('Estado de cuenta guardado en ' + path)
+        except (OSError, ValueError, RuntimeError, StorageError) as exc:
+            self.status.setText('No se pudo exportar el estado de cuenta. ' + str(exc))
+
     def new_contact(self):
+        self.statement.setEnabled(False)
         self.current=None
         for edit in self.fields.values():edit.clear()
         self.customer.setChecked(self.tabs.currentIndex()==0);self.supplier.setChecked(self.tabs.currentIndex()==1)
@@ -82,6 +126,10 @@ class ContactsPage(QWidget):
         self.status.clear();self.show_history()
 
     def show_history(self):
+        selected = self.table.currentRow()
+        self.statement.setEnabled(bool(self.current['customer']) and self.tabs.currentIndex() == 0
+                                  and 0 <= selected < len(self.rows)
+                                  and self.rows[selected]['id'] == self.current['id'])
         sales,purchases=self.repository.history(self.current['id'])
         pending=sum(s['pending_cents'] for s in sales if not s['cancelled_at'])
         self.summary.setText(f'{len(sales)} ventas · {len(purchases)} compras · Por cobrar: {format_cop(pending)}')

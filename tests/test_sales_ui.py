@@ -123,7 +123,7 @@ def test_amount_first_click_selects_all(qtbot):
     qtbot.mouseClick(field,Qt.LeftButton,pos=QPoint(15,10))
     assert field.selectedText()==field.text()
     qtbot.keyClicks(field,'18000')
-    assert field.text()=='18000'
+    assert field.text()=='18.000'
 
 
 def test_product_search_has_placeholder_and_single_click_replaces(qtbot,tmp_path):
@@ -165,7 +165,7 @@ def test_shipping_copies_charge_until_cost_manually_edited(qtbot,tmp_path):
     assert d.shipping_cost.text()=='42.500'
     d.shipping_cost.setFocus();d.shipping_cost.selectAll();qtbot.keyClicks(d.shipping_cost,'50000')
     d.shipping_charged.setFocus();d.shipping_charged.selectAll();qtbot.keyClicks(d.shipping_charged,'40000')
-    assert d.shipping_cost.text()=='50000'
+    assert d.shipping_cost.text()=='50.000'
     d.close();catalog.close()
 
 
@@ -280,7 +280,7 @@ def test_detail_single_save_and_layout(qtbot,tmp_path):
     d.received.setChecked(True);d.shipping_paid.setChecked(True)
     for _ in range(5):QApplication.processEvents()
     assert d.scroll.verticalScrollBar().maximum()==0
-    assert [b.text() for b in d.findChildren(QPushButton) if b.accessibleName()!='Documentos adjuntos']==['Registrar devolución','Ver devoluciones / reembolsos','Editar productos','Registrar abono','Historial de cobros','Registrar envío','Anular venta','Eliminar','Historial','Cerrar','Guardar cambios']
+    assert [b.text() for b in d.findChildren(QPushButton) if b.accessibleName()!='Documentos adjuntos']==['Registrar devolución','Ver devoluciones / reembolsos','Editar productos','Registrar abono','Historial de cobros','Asignar vencimiento','Registrar envío','Anular venta','Eliminar','Historial','Cerrar','Guardar cambios']
     d.received.setChecked(False);d.shipping_paid.setChecked(False)
     d.customer_email.setText('cliente@example.com')
     d.invoice.setText('FE-EDIT');d.tracking.setText('001234');d.withholding.setChecked(True);d.save.click()

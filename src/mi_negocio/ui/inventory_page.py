@@ -3,7 +3,7 @@ from .numeric_spinbox import NumericSpinBox as QSpinBox
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QWidget,QDialog,QVBoxLayout,QHBoxLayout,QLabel,QLineEdit,
-    QPushButton,QTableWidget,QTableWidgetItem,QHeaderView,QCheckBox,
+    QPushButton,QTableWidget,QTableWidgetItem,QHeaderView,QCheckBox,QComboBox,
     QRadioButton,QMessageBox,QDialogButtonBox,QFormLayout)
 from .form_validation import check, required
 from ..storage import StorageError
@@ -130,12 +130,86 @@ class InventoryMinimum(QDialog):
         except StorageError as error:self.error.setText(str(error))
 
 
+class ReplenishmentDialog(QDialog):
+    def __init__(self, repository, parent):
+        super().__init__(parent)
+        self.repository = repository
+        self.setWindowTitle('Reposición y rotación')
+        self.resize(min(1200, parent.window().width()), min(650, parent.window().height()))
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 18, 20, 18)
+        root.setSpacing(10)
+        root.addWidget(note('Reposición y rotación', 'heading'))
+        controls = QHBoxLayout()
+        self.period = QComboBox()
+        self.period.setAccessibleName('Período de análisis')
+        for days in (30, 60, 90):
+            self.period.addItem(f'Últimos {days} días', days)
+        self.filter = QComboBox()
+        self.filter.setAccessibleName('Filtrar productos')
+        self.filter.addItem('Todos los productos activos', None)
+        self.filter.addItem('Con compra sugerida', 'suggested')
+        self.filter.addItem('Sin movimiento', 'idle')
+        controls.addWidget(self.period)
+        controls.addWidget(self.filter)
+        self.summary = note('')
+        controls.addWidget(self.summary, 1)
+        root.addLayout(controls)
+        self.table = table(['Código', 'Producto', 'Ventas netas', 'Disponible', 'En tránsito',
+                            'Mínimo', 'Sugerido', 'Último registro', 'Rotación'])
+        self.table.verticalHeader().setDefaultSectionSize(42)
+        self.table.horizontalHeader().setMinimumSectionSize(74)
+        root.addWidget(self.table, 1)
+        root.addWidget(note('Sugerido para 30 días · Se proyectan las unidades vendidas en el período, '
+                            'descontando devoluciones y excluyendo ventas anuladas. Se suma el mínimo '
+                            'y se restan las existencias disponibles y en tránsito.'))
+        root.addWidget(note('Sin movimiento · Productos con existencias cuyo último cambio de cantidad '
+                            'se registró antes del período. Esta consulta no genera pedidos.'))
+        close = QPushButton('Cerrar')
+        close.clicked.connect(self.accept)
+        root.addWidget(close, 0, Qt.AlignRight)
+        self.period.currentIndexChanged.connect(self.refresh)
+        self.filter.currentIndexChanged.connect(self.refresh)
+        self.refresh()
+
+    def refresh(self):
+        self.table.setRowCount(0)
+        try:
+            rows = self.repository.replenishment(self.period.currentData())
+        except StorageError as exc:
+            self.summary.setText(str(exc))
+            return
+        key = self.filter.currentData()
+        if key:
+            rows = [r for r in rows if r[key]]
+        self.summary.setText(f"{len(rows)} productos · {sum(r['suggested'] for r in rows)} unidades sugeridas")
+        self.table.setRowCount(len(rows))
+        for i, row in enumerate(rows):
+            state = 'Sin movimiento' if row['idle'] else 'Con movimiento' if row['last_movement'] and row['available'] else 'Sin stock'
+            values = [row['code'], row['name'], row['net_units'], row['available'], row['in_transit'],
+                      row['minimum_quantity'] if row['minimum_quantity'] is not None else '—',
+                      row['suggested'], row['last_movement'] or '—', state]
+            for j, value in enumerate(values):
+                item = QTableWidgetItem(str(value))
+                item.setToolTip(str(value))
+                if j in range(2, 7):
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                if j == 6 and value:
+                    item.setForeground(QColor('#2445b8'))
+                if j == 8 and row['idle']:
+                    item.setForeground(QColor('#996000'))
+                self.table.setItem(i, j, item)
+
+
 class InventoryPage(QWidget):
     changed=Signal()
     def __init__(self, repository, parent=None):
         super().__init__(parent);self.repository=repository;self.rows=[]
         root=QVBoxLayout(self);root.setContentsMargins(24,18,24,18);root.setSpacing(14)
         heading=QHBoxLayout();heading.addWidget(note('Inventario','heading'));heading.addStretch()
+        self.planning_button = QPushButton('Reposición y rotación')
+        self.planning_button.clicked.connect(self.open_planning)
+        heading.addWidget(self.planning_button)
         self.setup=QPushButton('Configurar inventario');self.setup.setObjectName('primary');self.setup.clicked.connect(self.open_setup);heading.addWidget(self.setup);root.addLayout(heading)
         self.summary=note('','cardTitle');root.addWidget(self.summary)
         self.explanation=note('');root.addWidget(self.explanation)
@@ -159,6 +233,7 @@ class InventoryPage(QWidget):
             self.state=self.repository.state();rows=self.repository.rows();query=self.search.text().strip().casefold()
             self.rows=[r for r in rows if query in (r['code']+' '+r['name']).casefold() and (not self.low_only.isChecked() or r['needs_restock'])]
             ready=self.state['initialized'];self.setup.setVisible(not ready)
+            self.planning_button.setEnabled(bool(ready))
             self.summary.setText((f"Disponibles: {sum(r['available'] for r in rows)}" if ready else 'Inventario sin configurar')+f"   ·   En tránsito: {sum(r['in_transit'] for r in rows)}")
             self.explanation.setText('Las nuevas ventas descuentan stock; anularlas devuelve las unidades.' if ready else 'Confirma las existencias iniciales. Hasta entonces, las ventas no controlan ni descuentan stock.')
             self.table.setRowCount(0);self.table.setRowCount(len(self.rows))
@@ -190,6 +265,10 @@ class InventoryPage(QWidget):
         self.outflow_button.setEnabled(bool(row and self.state['initialized'] and row['available']>0))
         self.outflow_button.setToolTip('Selecciona un producto con existencias para registrar consumo, uso personal, daño o pérdida.')
         self.outflows_button.setEnabled(bool(self.state['initialized']))
+
+    def open_planning(self):
+        self.planning_dialog = ReplenishmentDialog(self.repository, self)
+        self.planning_dialog.open()
 
     def show_low_stock(self):
         self.search.clear();self.low_only.setChecked(True);self.refresh()

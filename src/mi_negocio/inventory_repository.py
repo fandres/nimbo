@@ -1,6 +1,6 @@
 """Inventario por modelo: apertura explícita y movimientos dentro de la transacción."""
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 from .storage import StorageError, operation
@@ -125,6 +125,45 @@ class InventoryRepository:
                 row['sold']-=self.connection.execute('SELECT COALESCE(SUM(l.quantity),0) FROM customer_return_lines l JOIN customer_returns r ON r.id=l.return_id WHERE l.product_id=? AND l.tracked=1 AND r.cancelled_at IS NULL',(row['id'],)).fetchone()[0]
                 row['in_transit']=self.connection.execute('SELECT COALESCE(SUM(l.quantity),0) FROM purchase_lines l JOIN purchases p ON p.id=l.purchase_id WHERE l.product_id=? AND p.cancelled_at IS NULL AND NOT EXISTS(SELECT 1 FROM purchase_receipts r WHERE r.purchase_id=p.id AND r.reversed_at IS NULL)',(row['id'],)).fetchone()[0]
             return rows
+
+    def replenishment(self, days, *, today=None):
+        """Demanda neta por fecha de venta y última modificación física del stock."""
+        if days not in (30, 60, 90):
+            raise StorageError('Selecciona un período de 30, 60 o 90 días.')
+        today = today or date.today()
+        start = today - timedelta(days=days - 1)
+        with operation(self.connection):
+            if not inventory_state(self.connection)['initialized']:
+                raise StorageError('Configura las existencias iniciales para estimar la reposición.')
+            units = dict(self.connection.execute("""
+                WITH returned AS (
+                    SELECT l.sale_line_id, SUM(l.quantity) AS qty
+                    FROM customer_return_lines l JOIN customer_returns r ON r.id=l.return_id
+                    WHERE r.cancelled_at IS NULL GROUP BY l.sale_line_id
+                )
+                SELECT l.product_id, SUM(l.quantity - COALESCE(r.qty, 0))
+                FROM sale_lines l JOIN sales s ON s.id=l.sale_id
+                LEFT JOIN returned r ON r.sale_line_id=l.id
+                WHERE s.cancelled_at IS NULL AND s.sold_on BETWEEN ? AND ?
+                GROUP BY l.product_id
+            """, (start.isoformat(), today.isoformat())))
+            last = dict(self.connection.execute("""
+                SELECT product_id, MAX(date(created_at, 'localtime'))
+                FROM inventory_movements WHERE delta != 0 GROUP BY product_id
+            """))
+            result = []
+            for row in self.rows():
+                if not row['active']:
+                    continue
+                key = row['id']
+                net = units.get(key, 0)
+                demand = (net * 30 + days - 1) // days
+                target = demand + (row['minimum_quantity'] or 0)
+                suggested = max(0, target - row['available'] - row['in_transit'])
+                idle = row['available'] > 0 and bool(last.get(key)) and last[key] < start.isoformat()
+                result.append(dict(row, net_units=net, suggested=suggested,
+                                   last_movement=last.get(key), idle=idle))
+            return sorted(result, key=lambda r: (-r['suggested'], r['name'], r['code']))
 
     def history(self, product_id):
         with operation(self.connection):return [dict(r) for r in self.connection.execute('SELECT * FROM inventory_movements WHERE product_id=? ORDER BY id',(product_id,))]

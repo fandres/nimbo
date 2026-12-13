@@ -2,7 +2,7 @@
 from decimal import Decimal
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QWidget,QHBoxLayout,QVBoxLayout,QPushButton,QButtonGroup
-from .sales_widgets import ToggleSwitch,AmountEdit,note
+from .sales_widgets import ToggleSwitch,SelectAllEdit,note
 from .form_validation import rate_issue
 from ..catalog import ValidationError
 
@@ -15,7 +15,7 @@ class VatFields(QWidget):
         root.addWidget(note('Aplicar IVA'))
         self.enabled=ToggleSwitch('');self.enabled.setAccessibleName('Aplicar IVA');root.addWidget(self.enabled)
         self.fields=QWidget();row=QHBoxLayout(self.fields);row.setContentsMargins(0,0,0,0);row.setSpacing(4)
-        self.rate=AmountEdit('19');self.rate.setMaximumWidth(76);self.rate.setAccessibleName('Porcentaje de IVA');row.addWidget(self.rate);row.addWidget(note('%'))
+        self.rate=SelectAllEdit('19');self.rate.setMaximumWidth(76);self.rate.setAccessibleName('Porcentaje de IVA');row.addWidget(self.rate);row.addWidget(note('%'))
         self.excluded=QPushButton('Sin IVA');self.included=QPushButton('IVA incluido');self.group=QButtonGroup(self)
         for button in (self.excluded,self.included):
             button.setCheckable(True);button.setAutoDefault(False);button.setObjectName('paymentChoice');self.group.addButton(button);row.addWidget(button)

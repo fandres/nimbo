@@ -96,7 +96,7 @@ def test_dialog_shows_existing_and_allows_returning_without_saving(qtbot, repos,
     dialog.persist()
     assert not monthly.entries(MONTH)
     assert dialog.dirty
-    assert dialog.editors[1]['value'].text() == '60000'
+    assert dialog.editors[1]['value'].text() == '60.000'
 
 
 def test_duplicate_dialog_links_original_without_another_payment(qtbot, repos):

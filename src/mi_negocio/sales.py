@@ -11,7 +11,7 @@ MAX_CENTS = 2**63 - 1
 def money(value: str) -> int:
     try:
         text = value.strip()
-        if re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{3})+(?:,[0-9]{1,2})?', text):
+        if re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{3})+(?:,[0-9]{0,2})?', text):
             text = text.replace('.', '')
         number = Decimal(text.replace(',', '.'))
         if not number.is_finite() or number < 0 or number > Decimal(MAX_CENTS)/100 or number.as_tuple().exponent < -2:
@@ -56,6 +56,7 @@ class SaleDraft:
     vat_included: bool = False
     customer_alias: str = ''
     customer_phone: str = ''
+    due_on: date | None = None
 
 
 @dataclass(frozen=True)
@@ -117,6 +118,7 @@ class SalesFilter:
     cancelled: bool | None = False
     vat_enabled: bool | None = None
     partial: bool | None = None
+    aging: str | None = None
 
 
 def calculate_totals(lines, shipping_charged_cents, shipping_cost_cents, rate_percent, fixed_cents, *, vat_enabled=False, vat_rate=Decimal('19'), vat_included=False) -> Totals:
@@ -148,6 +150,8 @@ def validate_sale(draft: SaleDraft):
         raise ValidationError({"cliente": "Escribe el nombre del cliente."})
     if not isinstance(draft.sold_on, date) or draft.sold_on > date.today():
         raise ValidationError({'fecha': 'La fecha de venta no puede ser futura.'})
+    if draft.due_on is not None and (type(draft.due_on) is not date or draft.due_on < draft.sold_on):
+        raise ValidationError({'vencimiento': 'El vencimiento debe ser igual o posterior a la venta.'})
     if not draft.method_id or not draft.destination_account_id:
         raise ValidationError({'pago': 'Selecciona forma de pago y cuenta de destino.'})
     if not draft.shipping_enabled and (draft.shipping_charged_cents or draft.shipping_cost_cents):

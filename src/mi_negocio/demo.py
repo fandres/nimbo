@@ -83,6 +83,9 @@ def seed(path, today=None):
                 quantity = (5, 6, 4, 7, 5, 6)[month]
                 method, account = (effective, wallet) if index % 2 else (transfer, bank)
                 pending = month == 5 and index in (0, 2)
+                partial = pending and index == 0
+                due = max(day, today - timedelta(days=1)) if partial else (
+                    today + timedelta(days=4) if pending else None)
                 lines = (SaleLineInput(products[item].id, quantity, PRODUCTS[item][2]*100),)
                 # Last month has traceable merchandise margins; earlier months
                 # also demonstrate services whose direct cost is not recorded.
@@ -90,9 +93,10 @@ def seed(path, today=None):
                     lines += (SaleLineInput(products[8 + index % 2].id,
                         10 if index % 2 == 0 else 1, PRODUCTS[8 + index % 2][2]*100),)
                 sales.create(SaleDraft(day, f'DEMO-V{month+1}-{index+1}', lines, method.id, account.id,
-                    customer_name=customers[index % 4], customer_email=f'cliente{index % 4}@example.test'),
+                    due_on=due, customer_name=customers[index % 4], customer_email=f'cliente{index % 4}@example.test'),
                     request_id=f'demo-sale-{month}-{index}', expected_method=method,
-                    receipt=None if pending else ReceiptInput(day, account.id, 0))
+                    receipt=None if pending and not partial else ReceiptInput(day, account.id, 0),
+                    initial_payment_cents=2400000 if partial else None)
             monthly_expenses = [('Arriendo', 350000, 'Arriendo'),
                 ('Internet', 60000, 'Conectividad'),
                 ('Energía y agua', (78000, 85000, 72000, 98000, 81000, 89000)[month], 'Servicios públicos'),
@@ -105,6 +109,8 @@ def seed(path, today=None):
                 expenses.save(ExpenseDraft(concept+' (demo)', amount*100, day, categories[category_name],
                     paid_on=None if unpaid else day, account_id=None if unpaid else bank.id,
                     due_on=today+timedelta(days=4) if unpaid else None), request_id=f'demo-expense-{month}-{index}')
+        inventory.set_minimum(products[0].id, 100)
+        inventory.set_minimum(products[1].id, 60)
         QuickEntriesRepository(c).save('expenses', {'concept': 'Bolsas para pedidos (demo)', 'amount': '18000'})
         result = {'business': 'Papel y Punto — DEMOSTRACIÓN', 'as_of': str(today),
                   'products': 8, 'services': 2, 'sales': len(sales.list_sales()), 'purchases': 6,

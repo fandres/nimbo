@@ -13,7 +13,8 @@ from ..settings_repository import SettingsRepository
 from ..expenses_repository import ExpensesRepository
 from ..storage import StorageError
 from .preferences import DisplayPreferences
-from .sales_widgets import note
+from .sales_widgets import AmountEdit, note
+from .amount_format import grouped
 from .icons import icon
 
 SALES=[('date','Fecha'),('customer','Cliente'),('product','Producto / código'),('quantity','Cant.'),('amount','Precio/u · COP'),('method','Forma de pago'),('account','Cuenta destino'),('paid','Cobrado'),('paid_on','Fecha de cobro'),('invoice','Factura'),('vat','IVA'),('rate','IVA %'),('withholding','Retención'),('email','Correo'),('identification','Cédula / NIT'),('alias','Alias / detalles'),('phone','Celular')]
@@ -25,6 +26,14 @@ def quick_button(parent=None):
     button.setToolTip('Registrar varias filas o completar pendientes')
     button.setStyleSheet('QPushButton {background:#e8eeff;color:#284bb5;border:1px solid #c6d3fa;border-radius:8px;padding:9px 14px;} QPushButton:hover {background:#d9e3ff;border-color:#315bea;} QPushButton:pressed {background:#ccd9ff;}' + DISABLED_BUTTON_STYLE)
     return button
+
+
+class AmountDelegate(QStyledItemDelegate):
+    def createEditor(self, parent, option, index):
+        return AmountEdit(parent=parent)
+
+    def displayText(self, value, locale):
+        return grouped(str(value)) if value is not None else ''
 
 
 class OptionsDelegate(QStyledItemDelegate):
@@ -87,7 +96,8 @@ class QuickEntryDialog(QDialog):
                  'category':[c['name'] for c in ExpensesRepository(connection).categories()],
                  'product':[r['code']+' · '+r['name'] for r in connection.execute('SELECT code,name FROM products WHERE active=1 ORDER BY code')]}
         for i,(key,_) in enumerate(self.fields):
-            if key in options:self.table.setItemDelegateForColumn(i,OptionsDelegate(options[key],self.table))
+            if key == 'amount':self.table.setItemDelegateForColumn(i,AmountDelegate(self.table))
+            elif key in options:self.table.setItemDelegateForColumn(i,OptionsDelegate(options[key],self.table))
         for record in self.repository.pending(kind):self.add_row(record=record)
         if entry_id:
             for i,record in enumerate(self.records):

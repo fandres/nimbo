@@ -29,7 +29,11 @@ class BusinessSettings(QWidget):
         remove = QPushButton('Quitar logo');remove.clicked.connect(self.remove_logo)
         row.addWidget(upload);row.addWidget(remove);row.addStretch();box.addLayout(row)
         box.addWidget(note('PNG, JPG o WebP. Se guarda una copia; el archivo original se conserva. El logo se aplica al seleccionarlo.'))
-        self.status = note('');box.addWidget(self.status);box.addStretch()
+        self.status = note('');box.addWidget(self.status)
+        self.open_demo = QPushButton('Explorar la papelería de ejemplo')
+        self.open_demo.setToolTip('Prueba Nimbo con datos ficticios en una sesión independiente.')
+        box.addWidget(self.open_demo, alignment=Qt.AlignLeft)
+        box.addStretch()
         self.refresh_preview()
 
     def refresh_preview(self):
@@ -51,15 +55,7 @@ class BusinessSettings(QWidget):
 
     def load_logo(self, path):
         try:
-            image = QImage(str(path))
-            if image.isNull():raise ValueError('No se pudo leer la imagen. Selecciona un PNG, JPG o WebP válido.')
-            image = image.scaled(1024,1024,Qt.KeepAspectRatio,Qt.SmoothTransformation)
-            self.logo_path.parent.mkdir(parents=True,exist_ok=True)
-            target = QSaveFile(str(self.logo_path))
-            if not target.open(QIODevice.WriteOnly):raise OSError('No se pudo guardar el logo.')
-            if not image.save(target,'PNG'):
-                target.cancelWriting();raise OSError('No se pudo convertir la imagen.')
-            if not target.commit():raise OSError('No se pudo guardar el logo.')
+            save_logo(self.logo_path, read_logo(path))
             self.refresh_preview();self.changed.emit();self.status.setText('Logo guardado.')
         except (ValueError,OSError) as exc:self.status.setText(str(exc))
 
@@ -68,3 +64,22 @@ class BusinessSettings(QWidget):
             self.logo_path.unlink(missing_ok=True)
             self.refresh_preview();self.changed.emit();self.status.setText('Logo quitado. Se muestra el icono de Nimbo.')
         except OSError as exc:self.status.setText(str(exc))
+
+
+def read_logo(path):
+    image = QImage(str(path))
+    if image.isNull():
+        raise ValueError('No se pudo leer la imagen. Selecciona un PNG, JPG o WebP válido.')
+    return image.scaled(1024, 1024, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+
+
+def save_logo(path, image):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    target = QSaveFile(str(path))
+    if not target.open(QIODevice.WriteOnly):
+        raise OSError('No se pudo guardar el logo.')
+    if not image.save(target, 'PNG'):
+        target.cancelWriting()
+        raise OSError('No se pudo convertir la imagen.')
+    if not target.commit():
+        raise OSError('No se pudo guardar el logo.')

@@ -29,6 +29,8 @@ def build_sales_report(rows, filters):
             amount += '<br><span class="muted">Por recuperar: '+format_cop(row['recovery_pending_cents'])+'</span>'
         if row.get('vat_enabled'):
             amount += '<br><span class="muted">IVA: ' + format_cop(row.get('vat_cents',0)) + '</span>'
+        if row.get('due_on') and row.get('pending_cents') and not row['cancelled_at']:
+            state += '<br>Vence ' + date.fromisoformat(row['due_on']).strftime('%d/%m/%Y')
         values = [date.fromisoformat(row['sold_on']).strftime('%d/%m/%Y'), customer,
                   escape(row['invoice_ref'] or 'Sin factura') + '<br>Venta #' + str(row['id']),
                   payment, '<span style="color:' + ('#64748b' if row['cancelled_at'] else '#127143' if row['received'] and not row.get('recovery_pending_cents') else '#925900') + '"><b>' + state + '</b></span>', amount,
