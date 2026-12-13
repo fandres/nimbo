@@ -1,0 +1,121 @@
+name: Nimbo RC4 distribution
+on:
+  push:
+    branches: [codex/rc4-distribution]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5007b7d020b70ea193fc512433a120899d2afdd4
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -r packaging/requirements.txt
+      - run: python packaging/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/Nimbo-0.9.0-rc.4-*
+          if-no-files-found: error
+  linux:
+    runs-on: ubuntu-latest
+    container: debian:13
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y python3-venv python3-dev git ca-certificates curl file binutils libgl1 libegl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-render-util0 libxcb-xkb1 libxcb-image0 libfontconfig1 libdbus-1-3 libglib2.0-0t64 libx11-xcb1 libsm6 libice6 libxext6 libxrender1 libwayland-client0 libwayland-cursor0 libwayland-egl1 libopengl0 libgomp1 libxrandr2 libxi6 libfuse2t64
+      - uses: actions/checkout@v4
+        with:
+          ref: 5007b7d020b70ea193fc512433a120899d2afdd4
+          persist-credentials: false
+      - run: |
+          curl -fsSL https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o /tmp/appimagetool
+          curl -fsSL https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o /tmp/runtime
+          echo 'e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03  /tmp/appimagetool' | sha256sum -c -
+          echo '617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  /tmp/runtime' | sha256sum -c -
+          chmod +x /tmp/appimagetool /tmp/runtime
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -r packaging/requirements.txt
+          /tmp/venv/bin/python packaging/build.py --appimagetool /tmp/appimagetool --runtime /tmp/runtime
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/Nimbo-0.9.0-rc.4-*
+          if-no-files-found: error
+  sources:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5007b7d020b70ea193fc512433a120899d2afdd4
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          gh release download v0.7.0-rc.2 -R fandres/nimbo -D dist -p Nimbo-0.7.0-rc.2-sources.zip
+          echo '4547f2d479518f5cf81f82ae86f7d5dfd280f85893fd76e49bc807560de18cff  dist/Nimbo-0.7.0-rc.2-sources.zip' | sha256sum -c -
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile,subprocess,hashlib
+          name='Nimbo-0.9.0-rc.4-sources'
+          target=Path('dist')/(name+'.zip')
+          with zipfile.ZipFile('dist/Nimbo-0.7.0-rc.2-sources.zip') as old,zipfile.ZipFile(target,'x',compression=zipfile.ZIP_DEFLATED,compresslevel=1) as out:
+           for f in old.namelist():
+            rel=f.split('/',1)[1]
+            if rel.startswith('Nimbo/') or rel=='LEEME-FUENTES.txt':continue
+            out.writestr(name+'/'+rel,old.read(f),compress_type=zipfile.ZIP_STORED)
+           for path in subprocess.check_output(['git','ls-tree','-r','--name-only','HEAD'],text=True).splitlines():
+            out.write(path,name+'/Nimbo/'+path)
+           out.writestr(name+'/LEEME-FUENTES.txt','Nimbo 0.9.0-rc.4 · Código de la aplicación y fuentes de dependencias. Consulta Nimbo/packaging y las licencias incluidas.')
+          with zipfile.ZipFile(target) as z:assert z.testzip() is None
+          with target.open('rb') as f:target.with_suffix('.zip.sha256').write_text(hashlib.file_digest(f,'sha256').hexdigest()+'  '+target.name+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sources
+          path: dist/Nimbo-0.9.0-rc.4-*
+          if-no-files-found: error
+  publish:
+    needs: [linux, windows, sources]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd files
+          sha256sum -c *.sha256
+          id=$(gh api repos/fandres/nimbo/releases --jq '.[] | select(.tag_name=="v0.9.0-rc.4" and .draft) | .id')
+          [[ "$id" =~ ^[0-9]+$ ]]
+          api=repos/fandres/nimbo/releases/$id
+          checkdraft() {
+            gh api "$api" | jq -e '.draft and .tag_name=="v0.9.0-rc.4" and .target_commitish=="5007b7d020b70ea193fc512433a120899d2afdd4"'
+          }
+          checkdraft
+          gh release upload v0.9.0-rc.4 -R fandres/nimbo Nimbo-*
+          checkdraft
+          gh api "$api" > ../assets.json
+          python3 - <<'PY'
+          import json,hashlib,pathlib
+          a={i['name']:i for i in json.load(open('../assets.json'))['assets']}
+          for platform in ['linux-x86_64.AppImage','windows-x86_64.zip','macos-arm64.dmg','macos-x86_64.dmg','sources.zip']:
+              for ext in (['','.sha256'] if platform=='sources.zip' else ['','.sha256','.json']):
+                  item=a['Nimbo-0.9.0-rc.4-'+platform+ext]
+                  assert item['state']=='uploaded' and item['size']>0
+          assert len(a)==14
+          for f in pathlib.Path('.').glob('Nimbo-*'):
+              assert a[f.name]['digest']=='sha256:'+hashlib.sha256(f.read_bytes()).hexdigest()
+          PY
+          gh api -X PATCH "$api" -F draft=false -F prerelease=true -f make_latest=false --jq '.html_url'
