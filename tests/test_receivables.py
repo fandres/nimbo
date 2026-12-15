@@ -2,6 +2,7 @@ from datetime import date, timedelta
 import sqlite3
 
 import pytest
+from pdf_helpers import preview_document
 from mi_negocio.backup_archive import check_database
 from mi_negocio.catalog import ValidationError
 from mi_negocio.home_dashboard import home_snapshot
@@ -38,7 +39,7 @@ def test_schema_36_migrates_without_assigning_due_dates(ctx, tmp_path):
     assert sales.get(old['id'])['due_on'] is None
     assert sales.get(old['id'])['pending_cents'] == 100000
     repo.close()
-    assert check_database(path)[0] == 37
+    assert check_database(path)[0] == 42
     with sqlite3.connect(next(tmp_path.glob('db.backup-*'))) as backup:
         assert backup.execute('PRAGMA user_version').fetchone()[0] == 36
 
@@ -157,6 +158,7 @@ def test_home_opens_aged_sales_and_right_click_updates_date(qtbot, ctx):
 
 def test_contact_statement_excludes_other_clients_and_cancelled_sales(qtbot, ctx, tmp_path, monkeypatch):
     from mi_negocio.ui.contacts_page import ContactsPage
+    from mi_negocio.ui.pdf_preview import PdfPreview
     from PySide6.QtWidgets import QFileDialog
     sale = create(ctx, -5, 'A<1>')
     create(ctx, 7, 'Otro', name='Otra persona')
@@ -173,6 +175,7 @@ def test_contact_statement_excludes_other_clients_and_cancelled_sales(qtbot, ctx
     assert 'Cancelada' not in html and 'Otro' not in html
     assert '$ 700,00' in html and '$ 300,00' in html and '5 días de atraso' in html
     path = tmp_path / 'estado.pdf'
+    monkeypatch.setattr(PdfPreview, 'exec', lambda dialog: dialog.save.click())
     monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *args: (str(path), ''))
     page.statement.click()
     assert path.read_bytes().startswith(b'%PDF')
@@ -207,3 +210,89 @@ def test_backup_preserves_dates_and_partial_balances(ctx, tmp_path):
         assert row['due_on'] == sale['due_on'] and row['pending_cents'] == 60000
     finally:
         restored.close()
+
+
+def test_statement_customization_and_preview_before_saving(qtbot, ctx, tmp_path, monkeypatch):
+    from PySide6.QtCore import QSettings, Qt
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QFileDialog
+    from mi_negocio.ui.business_settings import ReceiptDesignDialog
+    from mi_negocio.ui.contacts_page import ContactsPage
+    from mi_negocio.ui.pdf_preview import PdfPreview
+    from mi_negocio.ui.preferences import DisplayPreferences
+
+    create(ctx, 1, 'FE-01')
+    prefs = DisplayPreferences(QSettings(str(tmp_path / 'design.ini'), QSettings.IniFormat))
+    prefs.set_business_name('Papel & Punto')
+    prefs.set_receipt_text('correo@example.test', 'Solo comprobantes')
+    prefs.business_logo_path = tmp_path / 'logo.png'
+    logo = QImage(100, 100, QImage.Format_RGB32)
+    logo.fill(Qt.green)
+    assert logo.save(str(prefs.business_logo_path))
+    page = ContactsPage(ctx[0].connection, preferences=prefs)
+    qtbot.addWidget(page)
+    page.show()
+    page.tabs.setCurrentIndex(1)
+    assert page.design.isHidden() and not page.statement.isEnabled()
+    page.tabs.setCurrentIndex(0)
+    page.table.setCurrentCell(0, 0)
+    path = tmp_path / 'estado.pdf'
+
+    def cancel_preview(dialog):
+        assert dialog.title == 'Estado de cuenta'
+        size = preview_document(dialog).pagePointSize(0).toSize()
+        assert (size.width(), size.height()) == (612, 792)
+        text = preview_document(dialog).getAllText(0).text()
+        assert 'correo@example.test' in text and 'Solo comprobantes' not in text
+        dialog.reject()
+
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *_: pytest.fail('Guardado sin confirmar'))
+    monkeypatch.setattr(PdfPreview, 'exec', cancel_preview)
+    page.statement.click()
+    assert not path.exists() and not page.status.text()
+
+    def edit(dialog):
+        assert not dialog.statement_message.toPlainText()
+        assert dialog.message.toPlainText() == 'Solo comprobantes'
+        dialog.statement_message.setPlainText('Transferir a <Papel>\n' + '\n'.join(
+            f'Nota-{i:03d}' for i in range(90)))
+        dialog.paper_size.setCurrentIndex(dialog.paper_size.findData('Legal'))
+        dialog.background.set_image(prefs.business_logo_path.read_bytes())
+        dialog.mode.setCurrentIndex(dialog.mode.findData('watermark'))
+        band = QImage(900, 70, QImage.Format_RGB32)
+        for field, color in [(dialog.header, Qt.red), (dialog.footer, Qt.blue)]:
+            band.fill(color)
+            assert band.save(str(tmp_path / 'banda.png'))
+            field.set_image((tmp_path / 'banda.png').read_bytes())
+        dialog.save.click()
+        return dialog.result()
+
+    monkeypatch.setattr(ReceiptDesignDialog, 'exec', edit)
+    page.design.click()
+    assert prefs.receipt_text()[1] == 'Solo comprobantes'
+    assert 'Transferir a &lt;Papel&gt;' in page.statement_html()
+    assert 'Solo comprobantes' not in page.statement_html()
+
+    def save_preview(dialog):
+        doc = preview_document(dialog)
+        assert doc.pageCount() > 1
+        text = ''
+        for i in range(doc.pageCount()):
+            size = doc.pagePointSize(i).toSize()
+            assert (size.width(), size.height()) == (612, 1008)
+            image = doc.render(i, size)
+            assert image.pixelColor(306, 35).red() > 240 and image.pixelColor(306, 35).blue() < 15
+            assert image.pixelColor(306, 980).blue() > 240 and image.pixelColor(306, 980).red() < 15
+            if i == 0:
+                assert image.pixelColor(65, 94).green() > 220 and image.pixelColor(65, 94).red() < 30
+            text += doc.getAllText(i).text()
+        for i in range(90):
+            assert text.count(f'Nota-{i:03d}') == 1
+        dialog.save.click()
+        assert path.read_bytes() == bytes(dialog.buffer.data())
+
+    monkeypatch.setattr(PdfPreview, 'exec', save_preview)
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *_: (str(path.with_suffix('')), ''))
+    page.statement.click()
+    assert str(path) in page.status.text()
+    assert len(SalesRepository(ctx[0].connection).list_sales()) == 1

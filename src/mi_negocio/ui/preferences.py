@@ -1,8 +1,48 @@
 """Preferencias visuales locales, independientes de los datos contables."""
 from PySide6.QtCore import QSettings
+from ..monthly_goals import GOAL_KEYS, valid_goal
 
 
 class DisplayPreferences:
+    def monthly_goals(self):
+        goals = {}
+        for name, key in GOAL_KEYS.items():
+            value = self.settings.value(key, '0', type=str)
+            if valid_goal(value) and int(value):
+                goals[name] = int(value)
+        return goals
+
+    def set_monthly_goals(self, goals):
+        if any(name not in GOAL_KEYS or type(value) is not int or not valid_goal(str(value)) or not value
+               for name, value in goals.items()):
+            raise ValueError('Cada importe activo debe ser mayor que cero.')
+        for name, key in GOAL_KEYS.items():
+            self.settings.setValue(key, str(goals.get(name, 0)))
+        self.settings.sync()
+        if self.settings.status() != QSettings.NoError:
+            raise OSError('No se pudieron guardar las metas mensuales.')
+
+    def show_receipt_logo(self):
+        return self.settings.value('business/receipt_logo', True, type=bool)
+
+    def receipt_text(self):
+        return (self.settings.value('business/receipt_contact', '', type=str),
+                self.settings.value('business/receipt_message', 'Gracias por tu compra.', type=str))
+
+    def statement_message(self):
+        return self.settings.value('business/statement_message', '', type=str)
+
+    def set_receipt_text(self, contact, message, *, show_logo=None, statement_message=None):
+        self.settings.setValue('business/receipt_contact', contact.strip())
+        self.settings.setValue('business/receipt_message', message.strip())
+        if show_logo is not None:
+            self.settings.setValue('business/receipt_logo', show_logo)
+        if statement_message is not None:
+            self.settings.setValue('business/statement_message', statement_message.strip())
+        self.settings.sync()
+        if self.settings.status() != QSettings.NoError:
+            raise OSError('No se pudieron guardar los datos del comprobante.')
+
     def business_name(self):
         return self.settings.value('business/name','Mi negocio',type=str)
 
@@ -14,6 +54,7 @@ class DisplayPreferences:
 
     def __init__(self, settings=None):
         self.settings=settings if settings is not None else QSettings('Nimbo','Nimbo')
+        self.business_logo_path = None
 
     def show_monthly_purchases(self):
         return self.settings.value('purchases/show_current_month_total',False,type=bool)

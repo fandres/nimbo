@@ -1,6 +1,27 @@
 # Cobros completos y abonos desde Ventas
 
+Si aplicas un [descuento comercial](guias/descuentos.md) al crear la venta, el saldo y los abonos se calculan a partir del total rebajado.
+
 En **Ventas → Movimientos**, haz clic derecho sobre una venta y selecciona **Registrar abono** o **Cobrar saldo restante**. El botón **Confirmar cobro** también abre el formulario con el saldo prellenado. Introduce el importe bruto que paga el cliente, la fecha, la cuenta y la forma de pago. Antes de guardar se muestran comisión, retención, ingreso neto y saldo restante.
+
+## Comprobantes para el cliente
+
+En **Configuración → General → Mi negocio → Personalizar comprobantes** puedes definir un diseño común para ventas y pagos. Las cotizaciones conservan su propio diseño.
+
+- En **Contacto y mensaje** puedes añadir un dato de contacto y un mensaje final de varias líneas. Pulsa **Enter** para separar los renglones. Deja en blanco lo que quieras omitir.
+- En **Logo y fondo** puedes mostrar u ocultar el logo de **Mi negocio** y añadir una marca de agua o un marco de página completa. Para el marco completo usa una imagen vertical del tamaño de la hoja con el centro libre.
+- En **Página y marcos** elige **Carta** (predeterminado), **Legal** o **A4**. Puedes cargar imágenes horizontales en PNG, JPG o WebP para el marco superior, el inferior o ambos. Ajusta el espacio de cada uno en milímetros. Los marcos se repiten en todas las páginas.
+
+Pulsa **Guardar cambios**. El diseño se aplica a las vistas previas y a los PDF que generes a partir de ese momento, incluso si vuelves a emitir un comprobante. La copia de seguridad de la base incluye el tamaño, los márgenes, los marcos y el fondo.
+
+Antes de registrar una venta, pulsa **Vista previa**. Para revisar un abono o el cobro del saldo, usa **Vista previa del comprobante**. Si estás en el detalle de una venta, marca **Ya recibí el dinero** para ver **Vista previa del pago**. Puedes ampliar el borrador y volver al formulario para corregirlo. Abrir la vista previa mantiene intactos el inventario, los cobros y los saldos.
+
+- **Venta**. Marca **Generar comprobante de venta · PDF** antes de guardar. También puedes exportarlo desde el detalle de una venta o con clic derecho en **Ventas → Movimientos**. Incluye los productos, el IVA si corresponde, el envío cobrado, las devoluciones y el saldo actual.
+- **Pago o abono**. Marca **Generar comprobante de pago · PDF** al cobrar. En Movimientos, el menú de clic derecho permite volver a emitir el último pago. Para un abono anterior, entra en **Historial de cobros**, selecciona la fila y pulsa **Comprobante de pago · PDF**.
+
+El comprobante de pago muestra el saldo que quedó al registrar ese cobro. Si el pago se migró de una versión sin historial de saldos, se omite el saldo histórico. El importe aplicado incluye la retención cuando corresponde. Las comisiones, cuentas internas y costos del negocio quedan fuera del PDF.
+
+Una vez registrada la operación, al generar el comprobante verás la versión numerada. Pulsa **Guardar PDF…** para elegir dónde guardar el archivo. Cerrar la vista previa deja la operación guardada. Puedes volver a generar el PDF sin registrar otro cobro. Los comprobantes usan el número de la venta o del pago y solo se emiten para registros vigentes. Son documentos comerciales y no sustituyen la factura electrónica.
 
 ## Estados y filtros
 

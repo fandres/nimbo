@@ -28,6 +28,24 @@ abono reduce la deuda y conserva el vencimiento del saldo restante.
   de los filtros de Ventas. El documento separa la venta neta, el pago aplicado
   y el saldo pendiente. Excluye compras, notas internas y comisiones.
 
+## Personalizar y guardar el estado de cuenta
+
+En **Contactos → Clientes**, pulsa **Personalizar PDF**. El contacto, el logo,
+el fondo, los marcos y el tamaño de papel se comparten con los comprobantes
+de venta y pago. Si ya los configuraste en **Mi negocio**, puedes usarlos
+directamente. Cambiar el diseño aquí también actualiza los próximos comprobantes.
+
+- **Contacto y mensajes** permite escribir un mensaje exclusivo para los estados
+  de cuenta, por ejemplo instrucciones de pago. Deja el campo vacío para omitirlo.
+- **Logo y fondo** permite mostrar el logo del negocio y elegir una marca de agua
+  tenue o un marco de página completa.
+- **Página y marcos** permite elegir Carta (predeterminado), Legal o A4. Puedes
+  cargar una imagen superior y otra inferior con sus márgenes para cada página.
+
+Guarda los cambios, selecciona un cliente y pulsa **Estado de cuenta · PDF**.
+Revisa los saldos y las páginas con el zoom. Pulsa **Guardar PDF…** para elegir
+el destino o **Cerrar** para volver sin crear un archivo.
+
 ## Planear una compra
 
 En **Inventario → Reposición y rotación**, con el inventario inicial confirmado,

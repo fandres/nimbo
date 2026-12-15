@@ -2,6 +2,7 @@
 from PySide6.QtCore import QDate,Signal,Qt
 from PySide6.QtWidgets import QDialog,QVBoxLayout,QFormLayout,QHBoxLayout,QPushButton,QComboBox,QCheckBox,QWidget,QFrame,QGridLayout,QButtonGroup,QScrollArea,QSizePolicy
 from ..sales import ReceiptInput,SaleLineInput,calculate_totals,money
+from .customer_receipt import export_receipt, preview_receipt
 from ..commissions import effective_fee
 from ..withholding import deducted
 from ..catalog import ValidationError
@@ -28,9 +29,19 @@ def estimated_commission(method,total):
     return calculate_totals((SaleLineInput(0,1,total),),0,0,rate,fixed).commission_cents
 
 
+def preview_payment(parent, sale, amount, commission, received_on, method_name):
+    from ..sale_payments import quote
+    values = quote(parent.sales.connection, sale, amount, commission)
+    pending = values['pending_cents'] + sale['recovery_pending_cents']
+    net = sale['total_cents'] - sale['return_credit_cents']
+    state = dict(sale, pending_cents=pending, net_total_cents=net, received_cents=net - pending)
+    payment = dict(values, id=None, received_on=received_on.isoformat(), method_name=method_name)
+    preview_receipt(parent, parent.sales, parent.preferences, state, payment)
+
+
 class ReceiptDialog(QDialog):
     saved=Signal(int)
-    def __init__(self,sale_id,settings,sales,parent=None,*,partial=False):
+    def __init__(self,sale_id,settings,sales,parent=None,*,partial=False,preferences=None):
         from uuid import uuid4
         super().__init__(parent);self.sales=sales;self.sale=sales.get(sale_id);self.request_id=uuid4().hex
         if not sales.permissions()['edit']:raise StorageError('Esta acción está deshabilitada en Configuración → Ventas.')
@@ -96,6 +107,13 @@ class ReceiptDialog(QDialog):
         dates.addWidget(self.error, 2, 1)
         self.account.setAccessibleName('Cuenta que recibió')
         self.method.currentIndexChanged.connect(lambda: clear_field(self.account))
+        self.preferences = preferences
+        self.payment_pdf = QCheckBox('Generar comprobante de pago · PDF')
+        right.addWidget(self.payment_pdf)
+        self.preview = QPushButton('Vista previa del comprobante')
+        self.preview.setObjectName('secondaryAction')
+        self.preview.clicked.connect(lambda: self.persist(preview=True))
+        right.addWidget(self.preview)
         self.confirm=QPushButton('Registrar pago');self.confirm.setObjectName('primary');self.confirm.setMinimumHeight(52);self.confirm.clicked.connect(self.persist);right.addWidget(self.confirm)
         cancel=QPushButton('Cancelar');cancel.clicked.connect(self.reject);right.addWidget(cancel)
         self.adjust.toggled.connect(self.update_fee);self.commission.textChanged.connect(self.update_summary);self.payment_amount.textChanged.connect(self.update_summary)
@@ -137,12 +155,13 @@ class ReceiptDialog(QDialog):
             for label in (self.abono_value,self.fee_value,self.retention_value,self.deposit_value):label.setText('—')
             self.pending_value.setText(format_cop(self.sale['collection_pending_cents']))
             portions=(self.sale['collected_cents'],0,self.sale['collection_pending_cents'])
+        self.preview.setEnabled(self.confirm.isEnabled())
         total=max(1,sum(portions))
         for index,(segment,value) in enumerate(zip(self.segments,portions)):
             segment.setVisible(value>0);self.progress_layout.setStretch(index,max(1,round(value/total*10000)))
         self.progress.setAccessibleName(f"Cobrado: {format_cop(portions[0])}; este abono: {format_cop(portions[1])}; pendiente: {format_cop(portions[2])}")
 
-    def persist(self):
+    def persist(self, *, preview=False):
         issues=[choice(self.account,'la cuenta del cobro'),amount_issue(self.payment_amount,'Importe del abono')]
         if self.adjust.isChecked():issues.append(amount_issue(self.commission,'Comisión total'))
         self.payment_fields.removeWidget(self.error)
@@ -151,10 +170,22 @@ class ReceiptDialog(QDialog):
             return
         self.confirm.setEnabled(False)
         try:
-            result=self.sales.add_payment(self.sale['id'],money(self.payment_amount.text()),self.receipt_date.date().toPython(),self.account.currentData(),
+            paid = money(self.payment_amount.text())
+            day = self.receipt_date.date().toPython()
+            commission = money(self.commission.text()) if self.adjust.isChecked() else None
+            if preview:
+                if self.sales.get(self.sale['id']) != self.sale:
+                    raise StorageError('La venta cambió. Vuelve a abrirla para revisar el saldo.')
+                preview_payment(self, self.sale, paid, commission, day, self.method.currentText())
+                return
+            result=self.sales.add_payment(self.sale['id'],paid,day,self.account.currentData(),
                 request_id=self.request_id,method_id=self.method.currentData(),expected_sale=self.sale,
-                commission_total=money(self.commission.text()) if self.adjust.isChecked() else None)
-            self.saved.emit(result['id']);self.accept()
+                commission_total=commission)
+            self.saved.emit(result['id'])
+            if self.payment_pdf.isChecked():
+                payment = next(p for p in result['payments'] if p['request_id'] == self.request_id)
+                export_receipt(self, self.sales, self.preferences, result['id'], payment['id'])
+            self.accept()
         except FieldError as exc:
             if exc.field != 'account':
                 self.payment_fields.removeWidget(self.error)

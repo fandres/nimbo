@@ -15,12 +15,14 @@ import zipfile
 from .version import VERSION
 from .storage import StorageError
 from .database import SCHEMA_VERSION
+from .monthly_goals import GOAL_KEYS, valid_goal
 
 MAX_FILE = 2 * 1024**3
 MAX_TOTAL = 8 * 1024**3
 MAX_ENTRIES = 100000
 MAX_MANIFEST = 16 * 1024**2
 PORTABLE_KEYS = (
+    *GOAL_KEYS.values(),
     'business/name',
     'purchases/show_current_month_total', 'sales/require_customer_identification',
     'sales/vat_enabled_default', 'purchases/vat_enabled_default',
@@ -33,9 +35,14 @@ class BackupError(Exception):
 
 
 def portable_preferences(values):
-    if not isinstance(values, dict) or any(key not in PORTABLE_KEYS or
-            (not isinstance(value,str) or not value.strip() or len(value)>120 if key=='business/name' else type(value) is not bool)
-            for key, value in values.items()):
+    def valid(key, value):
+        if key in GOAL_KEYS.values():
+            return valid_goal(value)
+        if key == 'business/name':
+            return isinstance(value, str) and value.strip() and len(value) <= 120
+        return key in PORTABLE_KEYS and type(value) is bool
+
+    if not isinstance(values, dict) or not all(valid(k, v) for k, v in values.items()):
         raise BackupError('Las preferencias del respaldo no son válidas.')
     return values
 
@@ -90,6 +97,14 @@ def check_database(path):
         if version>=28:
             tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             for table,columns in expected_schema().items():
+                if version < 42 and table in ('sales', 'quotes'):
+                    columns = {k: v for k, v in columns.items() if k not in ('discount_bps', 'discount_cents')}
+                if version < 41 and table == 'receipt_design':continue
+                if version < 39 and table in ('quote_design', 'quote_details'):continue
+                if version < 40 and table == 'quote_design':
+                    columns = {k: v for k, v in columns.items()
+                               if k not in ('paper_size', 'header_image', 'footer_image')}
+                if version < 38 and table in ('quotes', 'quote_lines'):continue
                 if version < 37 and table == 'sales':
                     columns = {k: v for k, v in columns.items() if k != 'due_on'}
                 if version<36 and table.startswith('monthly_expense_'):continue

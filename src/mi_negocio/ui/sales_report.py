@@ -21,6 +21,8 @@ def build_sales_report(rows, filters):
         customer += '<br><span style="color:#64748b">Cédula / NIT: ' + escape(row['customer_identification'] or 'Sin registrar') + '</span>'
         payment = escape(row['method_name']) + '<br>' + escape(row['account_name'])
         amount = format_cop(row['total_cents'])
+        if row.get('discount_cents'):
+            amount += '<br><span class="muted">Descuento aplicado: ' + format_cop(row['discount_cents']) + '</span>'
         if row.get('partial'):
             amount += '<br>Abonado: '+format_cop(row['collected_cents'])+'<br>Pendiente: '+format_cop(row['pending_cents'])
         if row.get('return_credit_cents'):

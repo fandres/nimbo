@@ -2,8 +2,10 @@
 from datetime import date,datetime
 from PySide6.QtCore import QSettings
 from .backup_archive import BackupError,portable_preferences
+from .monthly_goals import GOAL_KEYS
 
 DEFAULTS = {
+    **dict.fromkeys(GOAL_KEYS.values(), '0'),
     'business/name':'Mi negocio',
     'purchases/show_current_month_total':False,
     'sales/require_customer_identification':False,

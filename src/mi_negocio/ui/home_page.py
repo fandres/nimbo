@@ -9,6 +9,8 @@ from PySide6.QtWidgets import (
 from ..repository import StorageError
 from .card_button import CardButton
 from .recent_sales import recent_sale_buttons
+from .monthly_goals import GoalProgress
+from .preferences import DisplayPreferences
 from .icons import icon
 from .style import PALETTE, HOME_ACTION_COLORS, format_cop
 from datetime import date
@@ -43,14 +45,16 @@ class HomePage(QWidget):
     new_expense_requested=Signal()
     sales_period_requested=Signal(object,object)
     expenses_period_requested=Signal(object,object)
+    profit_requested=Signal()
     all_sales_requested=Signal()
     pending_expenses_requested=Signal()
     money_requested=Signal()
     accounts_requested=Signal()
     sale_requested=Signal(int,bool)
 
-    def __init__(self,repository,parent=None,sales=None,purchases_available=False,expenses_available=False):
+    def __init__(self,repository,parent=None,sales=None,purchases_available=False,expenses_available=False,preferences=None):
         super().__init__(parent);self.repository=repository;self.sales=sales;self.snapshot=None;self._compact=None
+        self.preferences = preferences or DisplayPreferences()
         from .home_chart import HomeChart
         root=QVBoxLayout(self);root.setContentsMargins(0,0,0,0)
         self.scroll=QScrollArea();self.scroll.setWidgetResizable(True);self.scroll.setFrameShape(QFrame.NoFrame)
@@ -74,11 +78,30 @@ class HomePage(QWidget):
             box=QVBoxLayout(frame);box.setContentsMargins(16,14,16,14);box.setSpacing(6)
             caption=label(title);value=label('—','homeMetricValue');detail=label('');change=label('')
             for widget in (caption,value,change,detail):box.addWidget(widget);widget.setAttribute(Qt.WA_TransparentForMouseEvents)
+            box.addStretch()
             value.setStyleSheet('font-size:25px;font-weight:700;color:'+('#975d00' if key=='pending' else '#183052')+';')
             frame.setAccessibleName(title);setattr(self,key+'_caption',caption);setattr(self,key+'_value',value);setattr(self,key+'_detail',detail);setattr(self,key+'_change',change)
             self.metric_cards.append(frame)
         self.sales_total=self.sales_value;self.pending_total=self.pending_detail;self.cash_balance=self.cash_value;self.cash_notice=self.cash_detail
         layout.addLayout(self.metrics)
+        self.goals = {key: GoalProgress(key) for key in ('sales', 'expenses', 'profit')}
+        for key, frame in zip(('sales', 'expenses'), self.metric_cards):
+            frame.layout().addWidget(self.goals[key])
+        self.profit_card = CardButton()
+        self.profit_card.setObjectName('homeMetric')
+        self.profit_card.setCursor(Qt.PointingHandCursor)
+        self.profit_card.setToolTip('Resultado del mes hasta hoy. Abrir Informes → Rentabilidad.')
+        self.profit_card.clicked.connect(self.profit_requested.emit)
+        profit_row = QHBoxLayout(self.profit_card)
+        profit_row.setContentsMargins(16, 10, 16, 10)
+        self.profit_value = label('', 'cardTitle')
+        profit_row.addWidget(self.profit_value, 1)
+        profit_row.addWidget(self.goals['profit'], 1)
+        profit_row.addWidget(label('Ver rentabilidad →', 'fieldHeading'))
+        for child in self.profit_card.findChildren(QWidget):
+            child.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.profit_card.hide()
+        layout.addWidget(self.profit_card)
         self.middle=QGridLayout();self.middle.setSpacing(14)
         self.chart_card,chart_box=card();chart_header=QHBoxLayout();chart_header.addWidget(label('Ventas por mes','cardTitle'),1);self.chart_notice=label('');chart_header.addWidget(self.chart_notice);chart_box.addLayout(chart_header)
         self.chart=HomeChart();self.chart.period_requested.connect(self.sales_period_requested.emit);chart_box.addWidget(self.chart,1)
@@ -148,8 +171,12 @@ class HomePage(QWidget):
         from .expense_filters import MONTHS
         from calendar import monthrange
         self.date_label.setText(QLocale(QLocale.Spanish,QLocale.Colombia).toString(QDate.currentDate(),"dddd d 'de' MMMM"))
-        try:data=home_snapshot(self.repository,self.sales)
+        goals = self.preferences.monthly_goals()
+        try:data=home_snapshot(self.repository,self.sales,include_profit='profit' in goals)
         except StorageError as exc:
+            self.profit_card.hide()
+            for indicator in self.goals.values():
+                indicator.hide()
             self.snapshot=None
             for key in ('sales','expenses','pending','cash'):
                 getattr(self,key+'_value').setText('No disponible');getattr(self,key+'_detail').clear();getattr(self,key+'_change').clear()
@@ -163,6 +190,16 @@ class HomePage(QWidget):
         self.sales_detail.setText(f"{data['sales_count']} ventas · "+previous+format_cop(data['sales_previous']))
         self.expenses_detail.setText(previous+format_cop(data['expenses_previous'])+(' · Incluye estimaciones' if data['expenses_estimated'] else ''))
         self.change_text('sales',data['sales_total'],data['sales_previous']);self.change_text('expenses',data['expenses_total'],data['expenses_previous'])
+        for key, indicator in self.goals.items():
+            indicator.display(data[key + '_total'], goals.get(key))
+        self.profit_card.setVisible('profit' in goals)
+        if 'profit' in goals:
+            value = data['profit_total']
+            amount = 'Sin determinar' if value is None else format_cop(abs(value))
+            title = 'Pérdida' if value is not None and value < 0 else 'Utilidad'
+            suffix = ' · Provisional' if data['profit_provisional'] and value is not None else ''
+            self.profit_value.setText(f'{title} de {month.lower()}{suffix}\n{amount}')
+            self.profit_card.setAccessibleName(self.profit_value.text() + ' · Ver rentabilidad')
         self.pending_detail.setText(f"{len(data['pending'])} pendientes · Todos los meses")
         missing=data['money']['missing'];self.cash_detail.setText(f'Saldo parcial · {missing} cuentas sin configurar' if missing else 'Efectivo y bancos · disponible hoy')
         for frame,text in zip(self.metric_cards,['Ventas vigentes por fecha de venta. Incluye IVA y envío cobrado.','Gastos registrados, incluidos pendientes y comisiones. No equivale a pagos realizados.','Cobros pendientes de ventas vigentes y dinero por recuperar de devoluciones anuladas.','Saldos iniciales más entradas menos salidas registradas. Excluye tarjetas y retenciones. No es utilidad.']):frame.setToolTip(text)

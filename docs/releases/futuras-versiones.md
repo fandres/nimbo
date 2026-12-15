@@ -1,5 +1,46 @@
 # Nimbo · mejoras para futuras versiones
 
+## Próximas mejoras para el uso diario
+
+14 de diciembre de 2026. **Orden y alcance inicial propuestos**, sin versión asignada.
+
+1. **Descuentos comerciales.** Ya se implementó el [descuento general en ventas
+   y cotizaciones](../guias/descuentos.md). Queda para una ampliación la opción
+   de definir descuentos individuales por producto.
+2. **Estado de cuenta del cliente.** Ya se implementaron el diseño compartido
+   con los comprobantes, el mensaje independiente y la vista previa desde
+   [Contactos → Clientes](../guias/cartera-y-reposicion.md).
+3. **Presupuestos y metas mensuales.** Ya se implementaron las metas de ventas
+   y utilidad, el presupuesto de gastos y sus indicadores opcionales en Inicio.
+   Consulta la [guía de metas mensuales](../guias/metas-mensuales.md).
+
+## Seguimiento de cotizaciones
+
+14 de diciembre de 2026. **Prioridad baja. Aplazado para una versión futura.**
+
+Mantener el flujo actual para quienes preparan pocas cotizaciones. Al retomar
+esta mejora, evaluar los estados de borrador, enviada, aceptada y rechazada,
+la duplicación de propuestas, los avisos de vencimiento, el motivo de rechazo
+y el porcentaje de conversión.
+
+## Plantillas para cotizaciones en PDF
+
+Solicitud del 13 de diciembre de 2026. **Pendiente para una versión futura, sin fecha asignada.**
+
+- Permitir que cada negocio previsualice varias plantillas, elija su favorita y la guarde como predeterminada.
+- Al cambiar de plantilla, conservar el logo, el fondo, los datos de la empresa y del cliente, la foto y las dos secciones de texto de cada cotización.
+
+## Plantillas para comprobantes de venta en PDF
+
+Solicitud del 13 de diciembre de 2026. **Pendiente para una versión futura, sin fecha asignada.**
+
+- Permitir elegir entre varias plantillas y estilos visuales desde
+  **Configuración → General → Mi negocio → Personalizar comprobantes**.
+- Guardar la plantilla preferida del negocio para usarla al generar nuevos comprobantes.
+- Ofrecer un diseño de dos columnas con las **observaciones de esa venta** en una
+  y el **texto personalizado del negocio** en la otra.
+- Respetar la preferencia de mostrar el logo y los saltos de línea del mensaje.
+
 ## Devoluciones a proveedores
 
 Decisión del usuario: 4 de diciembre de 2026. **Aplazadas para versiones futuras;

@@ -10,6 +10,7 @@ from .money_repository import MoneyRepository
 from .credit_cards import CreditCardsRepository
 from .storage import operation
 from .inventory_repository import InventoryRepository
+from .profitability_repository import ProfitabilityRepository
 
 
 def month_start(today,offset=0):
@@ -27,7 +28,7 @@ def percentage_change(current,previous):
     return (Decimal(current-previous)*100/previous).quantize(Decimal('.1'),rounding=ROUND_HALF_UP)
 
 
-def home_snapshot(catalog,sales,today=None):
+def home_snapshot(catalog,sales,today=None,*,include_profit=False):
     today=today or date.today();start=today.replace(day=1);prior_start,prior_end=comparison_range(today)
     with operation(catalog.connection):
         rows=sales.list_sales(SalesFilter(end=today)) if sales else []
@@ -42,11 +43,14 @@ def home_snapshot(catalog,sales,today=None):
         unpaid=expenses.list_movements(ExpenseFilter(end=today,paid=False))
         money=MoneyRepository(catalog.connection).summary(start,today)
         products=catalog.list_products(active=True)
+        profit = ProfitabilityRepository(catalog.connection).report(start, today) if include_profit else None
         months=[]
         for offset in range(-5,1):
             first=month_start(today,offset);last=min(today,first.replace(day=monthrange(first.year,first.month)[1]))
             months.append(dict(start=first,end=last,value=sum(r['total_cents'] for r in rows if str(first)<=r['sold_on']<=str(last))))
         return dict(today=today,start=start,previous_start=prior_start,previous_end=prior_end,
+            profit_total=profit['result_cents'] if profit else None,
+            profit_provisional=bool(profit and profit['provisional']),
             sales_total=sum(r['total_cents'] for r in current),sales_count=len(current),sales_previous=sum(r['total_cents'] for r in previous),
             expenses_total=sum(r['amount_cents'] for r in expense_rows),expenses_previous=sum(r['amount_cents'] for r in previous_expenses),expenses_estimated=any(r['estimated'] for r in expense_rows+previous_expenses),
             overdue=overdue, overdue_total=sum(r['pending_cents'] for r in overdue),

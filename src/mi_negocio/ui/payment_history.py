@@ -2,6 +2,7 @@
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QDialog,QVBoxLayout,QHBoxLayout,QTableWidget,QTableWidgetItem,QHeaderView,QPushButton,QInputDialog,QMessageBox
 from .sales_widgets import note
+from .customer_receipt import export_receipt
 from .selection import selected_row
 from .style import STYLE,format_cop
 from ..storage import StorageError
@@ -9,7 +10,7 @@ from ..storage import StorageError
 
 class PaymentHistoryDialog(QDialog):
     saved=Signal(int)
-    def __init__(self,sale_id,sales,parent=None):
+    def __init__(self,sale_id,sales,parent=None,*,preferences=None):
         super().__init__(parent);self.sale_id=sale_id;self.sales=sales
         self.setWindowTitle(f'Cobros y abonos · Venta #{sale_id}');self.setStyleSheet(STYLE);self.resize(990,470)
         root=QVBoxLayout(self);self.summary=note('','cardTitle');root.addWidget(self.summary)
@@ -19,7 +20,16 @@ class PaymentHistoryDialog(QDialog):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents);self.table.horizontalHeader().setStretchLastSection(True);root.addWidget(self.table,1)
         self.error=note('','error');root.addWidget(self.error)
         footer=QHBoxLayout();self.correct=QPushButton('Anular registro de abono');footer.addWidget(self.correct);footer.addStretch();close=QPushButton('Cerrar');footer.addWidget(close);root.addLayout(footer)
+        self.preferences = preferences
+        self.pdf = QPushButton('Comprobante de pago · PDF')
+        footer.insertWidget(0, self.pdf)
+        self.pdf.clicked.connect(self.export_selected)
         close.clicked.connect(self.accept);self.correct.clicked.connect(self.cancel_payment);self.table.itemSelectionChanged.connect(self.update_actions);self.refresh()
+
+    def export_selected(self):
+        i = selected_row(self.table)
+        if self.pdf.isEnabled() and 0 <= i < len(self.rows):
+            export_receipt(self, self.sales, self.preferences, self.sale_id, self.rows[i]['id'])
 
     def refresh(self):
         sale=self.sales.get(self.sale_id);self.sale=sale;self.rows=self.sales.payment_history(self.sale_id)
@@ -32,6 +42,7 @@ class PaymentHistoryDialog(QDialog):
 
     def update_actions(self):
         i=selected_row(self.table);row=self.rows[i] if 0<=i<len(self.rows) else None
+        self.pdf.setEnabled(bool(row and not row['cancelled_at'] and not self.sale['cancelled_at']))
         latest=max((r['id'] for r in self.rows if not r['cancelled_at']),default=None)
         returns=self.sales.connection.execute('SELECT 1 FROM customer_returns WHERE sale_id=?',(self.sale_id,)).fetchone()
         self.correct.setEnabled(bool(row and row['id']==latest and not self.sale['cancelled_at'] and not returns and self.sales.permissions()['edit']))

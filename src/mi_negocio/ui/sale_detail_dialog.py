@@ -1,4 +1,5 @@
 """Detalle de venta con revisión visual y guardado atómico."""
+from .customer_receipt import export_receipt, preview_receipt
 from .preferences import DisplayPreferences
 from .attachments_dialog import attachment_button
 from PySide6.QtCore import Signal, QDate, Qt
@@ -6,13 +7,15 @@ from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QPush
     QLineEdit,QScrollArea,QWidget,QCheckBox,QFrame,QGridLayout,QListWidget,QInputDialog,QMessageBox,QPlainTextEdit)
 from .form_validation import clear_field, show_field_error, check, choice, amount_issue, required
 from ..sales import ReceiptInput,ShippingPaymentInput,money,SaleLineInput,calculate_totals
+from ..discounts import discount_inputs
+from ..vat import sale_line_amounts
 from decimal import Decimal
 import json
 from ..storage import FieldError, StorageError
 from ..catalog import ValidationError
 from .sales_widgets import note,amount,date_edit,account_combo,error_text,shipping_method_combo,cents_text
 from .sale_summary import SaleSummary
-from .receipt_dialog import PaymentMethodCombo,estimated_commission
+from .receipt_dialog import PaymentMethodCombo,estimated_commission,preview_payment
 from .style import STYLE,format_cop
 
 
@@ -25,6 +28,7 @@ class SaleDetailDialog(QDialog):
         self.sale_id,self.sales,self.settings=sale_id,sales,settings
         self.sale=sales.get(sale_id)
         self.pending_lines=None
+        self.pending_discount=None
         self.setWindowTitle(f'Venta #{sale_id}')
         self.setModal(True);self.resize(1280,780);self.setMinimumSize(760,460);self.setStyleSheet(STYLE)
         root=QVBoxLayout(self);root.setContentsMargins(20,10,20,10);root.setSpacing(10)
@@ -36,6 +40,10 @@ class SaleDetailDialog(QDialog):
         self.customer_info=note(f'{self.sale["customer_name"] or "Sin registrar"}\nCédula / NIT: {self.sale["customer_identification"] or "Sin registrar"} · Correo: {self.sale["customer_email"] or "Sin registrar"}')
         customer_box.addWidget(self.customer_info);root.addWidget(customer)
         return_actions=QHBoxLayout();return_actions.addWidget(customer_heading,1)
+        self.sale_pdf = QPushButton('Comprobante de venta · PDF')
+        self.sale_pdf.setToolTip('Revisa el comprobante. Los cambios pendientes se muestran como borrador.')
+        self.sale_pdf.clicked.connect(self.show_sale_preview)
+        return_actions.addWidget(self.sale_pdf)
         self.return_button=QPushButton('Registrar devolución');return_actions.addWidget(self.return_button)
         self.return_history=QPushButton('Ver devoluciones / reembolsos');return_actions.addWidget(self.return_history)
         self.return_balance=note('');customer_box.addWidget(self.return_balance);self.return_balance.hide();customer_box.insertLayout(0,return_actions)
@@ -76,8 +84,21 @@ class SaleDetailDialog(QDialog):
         self.payment_method=PaymentMethodCombo(settings,self.sale)
         self.payment_method_caption=note('Forma de pago','fieldHeading');receipt.addWidget(self.payment_method_caption);receipt.addWidget(self.payment_method)
         self.recorded_receipt=note('');receipt.addWidget(self.recorded_receipt)
-        self.received=QCheckBox('Ya recibí el dinero');receipt.addWidget(self.received)
-        self.receipt_status=note('');receipt.addWidget(self.receipt_status)
+        self.received=QCheckBox('Ya recibí el dinero')
+        self.payment_pdf = QCheckBox('Generar PDF')
+        self.payment_pdf.setToolTip('Generar el comprobante de pago al guardar.')
+        options = QHBoxLayout()
+        options.addWidget(self.received)
+        options.addWidget(self.payment_pdf)
+        receipt.addLayout(options)
+        self.preview_payment = QPushButton('Vista previa del pago')
+        self.preview_payment.clicked.connect(self.show_payment_preview)
+        self.preview_payment.setObjectName('quietAction')
+        self.receipt_status = note('')
+        status = QHBoxLayout()
+        status.addWidget(self.receipt_status, 1)
+        status.addWidget(self.preview_payment)
+        receipt.addLayout(status)
         self.receipt_date=date_edit();self.account=account_combo(settings,self.sale['destination_account_id']);self.commission=amount(self.sale['commission_cents'])
         receipt_form=QFormLayout();self.receipt_form=receipt_form;receipt_form.setSpacing(8)
         receipt_form.addRow('Recibido el',self.receipt_date);receipt_form.addRow('Cuenta',self.account);receipt_form.addRow('Comisión · COP',self.commission)
@@ -144,12 +165,12 @@ class SaleDetailDialog(QDialog):
 
     def add_payment(self):
         from .receipt_dialog import ReceiptDialog
-        dialog=ReceiptDialog(self.sale_id,self.settings,self.sales,self,partial=True)
+        dialog=ReceiptDialog(self.sale_id,self.settings,self.sales,self,partial=True,preferences=self.preferences)
         dialog.saved.connect(self.refresh_payments);dialog.exec()
 
     def show_payments(self):
         from .payment_history import PaymentHistoryDialog
-        dialog=PaymentHistoryDialog(self.sale_id,self.sales,self)
+        dialog=PaymentHistoryDialog(self.sale_id,self.sales,self,preferences=self.preferences)
         dialog.saved.connect(self.refresh_payments);dialog.exec()
 
     def show_returns(self):
@@ -171,7 +192,7 @@ class SaleDetailDialog(QDialog):
                 repo.adopt_policy(self.sale_id)
             dialog=ReturnDialog(repo,self.sale_id,self)
             if dialog.exec():
-                self.sale=self.sales.get(self.sale_id);self.pending_lines=None;self.load_saved_state();self.saved.emit(self.sale_id)
+                self.sale=self.sales.get(self.sale_id);self.pending_lines=None;self.pending_discount=None;self.load_saved_state();self.saved.emit(self.sale_id)
                 self.show_returns()
         except StorageError as exc:self.error.setText(str(exc));self.error.show()
 
@@ -220,7 +241,7 @@ class SaleDetailDialog(QDialog):
         permissions=self.sales.permissions()
         self.cancel_button.setVisible(not cancelled and permissions['cancel']);self.save.setVisible(not cancelled and permissions['edit'])
         self.edit_products.setEnabled(not cancelled and permissions['edit'] and not self.sale['receipt'])
-        self.edit_products.setToolTip('Para corregir productos de una venta con cobros, corrige primero los registros en Historial de cobros.' if self.sale['receipt'] else 'Corregir productos, cantidades y precios')
+        self.edit_products.setToolTip('Para corregir productos de una venta con cobros, corrige primero los registros en Historial de cobros.' if self.sale['receipt'] else 'Corregir productos, cantidades, precios y descuento')
         self.withholding.setToolTip('La retención de los cobros registrados se conserva en el historial.' if self.sale['receipt'] else '')
         self.withholding.setEnabled(not cancelled and permissions['edit'] and not self.sale['receipt'])
         self.add_payment_button.setEnabled(not cancelled and permissions['edit'] and self.sale['collection_pending_cents']>0)
@@ -229,6 +250,7 @@ class SaleDetailDialog(QDialog):
             self.cancelled_notice.setText("ANULADA · Excluida de los totales. Motivo: "+(self.sale["cancellation_reason"] or "Sin especificar"))
         has_returns=bool(self.sales.connection.execute('SELECT 1 FROM customer_returns WHERE sale_id=?',(self.sale_id,)).fetchone())
         self.has_returns=has_returns
+        self.sale_pdf.setEnabled(not cancelled)
         self.return_button.setEnabled(not cancelled)
         self.return_history.setEnabled(has_returns)
         self.return_balance.setVisible(has_returns)
@@ -254,6 +276,8 @@ class SaleDetailDialog(QDialog):
         receipt_edit=can_edit and not r and not getattr(self,'has_returns',False)
         self.payment_method.setVisible(receipt_edit);self.payment_method_caption.setVisible(receipt_edit)
         self.received.setVisible(receipt_edit)
+        self.payment_pdf.setVisible(receipt_edit and self.received.isChecked())
+        self.preview_payment.setVisible(receipt_edit and self.received.isChecked())
         self.receipt_status.setVisible(receipt_edit)
         self.withholding.setVisible(receipt_edit)
         self.recorded_withholding.setVisible(not receipt_edit)
@@ -289,16 +313,31 @@ class SaleDetailDialog(QDialog):
     def edit_lines(self):
         from .sale_lines_dialog import SaleLinesDialog
         original=self.pending_lines or tuple(SaleLineInput(l['product_id'],l['quantity'],l['unit_price_cents']) for l in self.sale['lines'])
-        dialog=SaleLinesDialog(self.sales.connection,original,self)
+        dialog=SaleLinesDialog(self.sales.connection, original, self,
+                               discount=self.pending_discount or discount_inputs(self.sale),
+                               shipping_charged=self.sale['shipping_charged_cents'])
         if not self.sale['stock_tracked']:
             dialog.layout().insertWidget(1,note('Venta anterior al control de inventario: esta corrección no altera las existencias confirmadas.'))
         dialog.layout().insertWidget(1,note('Se conserva la tasa de IVA y comisión de esta venta. Si ya se cobró, se conserva la comisión real registrada.'))
         if dialog.exec()!=QDialog.Accepted:return
-        self.pending_lines=dialog.result_lines
+        previous = self.pending_lines, self.pending_discount
+        self.pending_lines, self.pending_discount = dialog.result_lines, dialog.result_discount
+        try:
+            preview = self.preview_sale()
+        except ValidationError as exc:
+            self.pending_lines, self.pending_discount = previous
+            self.error.setText(error_text(exc))
+            self.error.show()
+            return
         self.products.clear()
-        for line in self.pending_lines:
+        amounts = sale_line_amounts(self.pending_lines, bool(self.sale['vat_enabled']), Decimal(self.sale['vat_rate']),
+                                    bool(self.sale['vat_included']), discount_cents=preview['discount_cents'])
+        for line, total in zip(self.pending_lines, amounts):
             p=self.sales.connection.execute('SELECT code,name FROM products WHERE id=?',(line.product_id,)).fetchone()
-            self.products.addItem(f"{line.quantity} × {p['code']} · {p['name']} — {format_cop(line.quantity*line.unit_price_cents)}")
+            self.products.addItem(f"{line.quantity} × {p['code']} · {p['name']} — {format_cop(total)}")
+        if not self.commission.isModified():
+            self.commission.setText(cents_text(preview['commission_cents']))
+        self.error.hide()
         self.update_summary()
 
     def delete_sale(self):
@@ -318,6 +357,8 @@ class SaleDetailDialog(QDialog):
             before=json.loads(row['before_json']);after=json.loads(row['after_json'])
             entries.append(row['created_at']+'\nAntes: '+format_cop(before['total_cents'])+' → Después: '+format_cop(after['total_cents']))
             for title,data in [('Antes',before),('Después',after)]:
+                if data.get('discount_cents'):
+                    entries.append(f"{title} · Descuento {format_cop(data['discount_cents'])}")
                 entries.append(title+': '+ '; '.join(f"{l['quantity']} × {l['code']} · {l['name']} ({format_cop(l['unit_price_cents'])}/u)" for l in data['lines']))
             for key,label in [('invoice_ref','Factura'),('method_name','Forma de pago'),('customer_email','Correo'),('customer_alias','Alias'),('customer_phone','Celular'),('has_withholding','Retención'),('tracking_number','Guía')]:
                 if before[key]!=after[key]:entries.append(f"{label}: {before[key]} → {after[key]}")
@@ -333,13 +374,53 @@ class SaleDetailDialog(QDialog):
     def preview_sale(self):
         result=dict(self.sale)
         if self.pending_lines is not None:
+            discount = self.pending_discount or discount_inputs(self.sale)
+            result['discount_bps'] = discount['discount_bps']
+            result['lines'] = []
+            names = {item['product_id']: item['name'] for item in self.sale['lines']}
+            for line in self.pending_lines:
+                if line.product_id not in names:
+                    names[line.product_id] = self.sales.connection.execute(
+                        'SELECT name FROM products WHERE id=?', (line.product_id,)).fetchone()[0]
+                result['lines'].append(dict(name=names[line.product_id], quantity=line.quantity,
+                                            unit_price_cents=line.unit_price_cents))
             totals=calculate_totals(self.pending_lines,self.sale['shipping_charged_cents'],self.sale['shipping_cost_cents'],
                 Decimal(self.sale['rate_percent']),self.sale['fixed_cents'],vat_enabled=bool(self.sale['vat_enabled']),
-                vat_rate=Decimal(self.sale['vat_rate']),vat_included=bool(self.sale['vat_included']))
-            for field in ('subtotal_cents','total_cents','commission_cents','base_cents','vat_cents'):result[field]=getattr(totals,field)
+                vat_rate=Decimal(self.sale['vat_rate']),vat_included=bool(self.sale['vat_included']), **discount)
+            for field in ('subtotal_cents','total_cents','commission_cents','base_cents','vat_cents','discount_cents'):result[field]=getattr(totals,field)
+            result['pending_cents'] = result['net_total_cents'] = totals.total_cents
         method=self.payment_method.changed_method()
         if method:result['commission_cents']=estimated_commission(method,result['total_cents'])
         return result
+
+    def show_sale_preview(self):
+        invoice = self.invoice.text().strip()
+        collecting = not self.sale['receipt'] and self.received.isChecked() and not self.received.isHidden()
+        if self.pending_lines is None and invoice == self.sale['invoice_ref'] and not collecting:
+            export_receipt(self, self.sales, self.preferences, self.sale_id)
+            return
+        try:
+            sale = self.preview_sale()
+            sale['invoice_ref'] = invoice
+            if collecting:
+                sale.update(received_cents=sale['total_cents'], pending_cents=0,
+                            payments=[dict(method_name=self.payment_method.currentText())])
+            preview_receipt(self, self.sales, self.preferences, sale)
+        except (StorageError, ValidationError) as exc:
+            self.error.setText(error_text(exc))
+            self.error.show()
+
+    def show_payment_preview(self):
+        if not check(self, [amount_issue(self.commission, 'Comisión')], self.error):
+            return
+        try:
+            sale = self.preview_sale()
+            sale.update(invoice_ref=self.invoice.text().strip(), has_withholding=self.withholding.isChecked())
+            preview_payment(self, sale, sale['total_cents'], money(self.commission.text()),
+                            self.receipt_date.date().toPython(), self.payment_method.currentText())
+        except (StorageError, ValidationError) as exc:
+            self.error.setText(error_text(exc))
+            self.error.show()
 
     def cancel_sale(self):
         reason,accepted=QInputDialog.getText(self,"Anular venta",f"Anular la venta #{self.sale_id} la excluye de los totales y conserva su historial.\nNo modifica la factura en tu plataforma de facturación.\nMotivo (opcional):")
@@ -368,7 +449,7 @@ class SaleDetailDialog(QDialog):
             sale=self.preview_sale()
             commission=money(self.commission.text()) if self.received.isChecked() else sale['commission_cents']
             if commission>sale['total_cents']:raise ValidationError({'comision':'La comisión supera el total.'})
-            self.summary.update_amounts(sale['subtotal_cents'],sale['total_cents'],commission,sale['shipping_cost_cents'],self.received.isChecked(),self.withholding.isChecked(),withholding_deducted=bool(sale['withholding_deducted']),vat_enabled=bool(sale['vat_enabled']),vat_cents=sale['vat_cents'],base_cents=sale['base_cents'])
+            self.summary.update_amounts(sale['subtotal_cents'],sale['total_cents'],commission,sale['shipping_cost_cents'],self.received.isChecked(),self.withholding.isChecked(),withholding_deducted=bool(sale['withholding_deducted']),vat_enabled=bool(sale['vat_enabled']),vat_cents=sale['vat_cents'],base_cents=sale['base_cents'],discount_cents=sale['discount_cents'])
             if sale.get('partial'):
                 self.summary.details[2].setText(f"Depósito recibido: {format_cop(sale['deposit_cents'])}\nSaldo por cobrar: {format_cop(sale['pending_cents'])}")
             if getattr(self,'has_returns',False) or sale.get('return_credit_cents'):
@@ -420,9 +501,12 @@ class SaleDetailDialog(QDialog):
             details=None;p=self.sale['shipping_payment']
             if p and (self.shipping_account.currentData(),self.shipping_method.currentData())!=(p['account_id'],p['payment_kind']):
                 details=(self.shipping_account.currentData(),self.shipping_method.currentData())
-            self.sale=self.sales.save_detail(self.sale_id,invoice_ref=self.invoice.text(),has_withholding=self.withholding.isChecked(),tracking_number=self.tracking.text(),customer_email=self.customer_email.text(),customer_alias=self.customer_alias.text(),customer_phone=self.customer_phone.text(),receipt=receipt,shipping_payment=shipping,shipping_details=details,lines=self.pending_lines,payment_method=self.payment_method.changed_method(),expected_sale=self.sale)
+            self.sale=self.sales.save_detail(self.sale_id,invoice_ref=self.invoice.text(),has_withholding=self.withholding.isChecked(),tracking_number=self.tracking.text(),customer_email=self.customer_email.text(),customer_alias=self.customer_alias.text(),customer_phone=self.customer_phone.text(),receipt=receipt,shipping_payment=shipping,shipping_details=details,lines=self.pending_lines,discount=self.pending_discount,payment_method=self.payment_method.changed_method(),expected_sale=self.sale)
             self.pending_lines=None
-            self.error.hide();self.load_saved_state();self.saved.emit(self.sale_id);self.accept()
+            self.error.hide();self.load_saved_state();self.saved.emit(self.sale_id)
+            if receipt and self.payment_pdf.isChecked():
+                export_receipt(self, self.sales, self.preferences, self.sale_id, self.sale['payments'][-1]['id'])
+            self.accept()
         except FieldError as exc:
             show_field_error(self, exc, self.error, account=self.account, receipt_date=self.receipt_date,
                              commission=self.commission, method=self.payment_method)

@@ -4,6 +4,7 @@ import re
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from .catalog import ValidationError
+from .discounts import discount_amount
 
 MAX_CENTS = 2**63 - 1
 
@@ -57,13 +58,15 @@ class SaleDraft:
     customer_alias: str = ''
     customer_phone: str = ''
     due_on: date | None = None
+    discount_bps: int = 0
+    discount_fixed_cents: int = 0
 
 
 @dataclass(frozen=True)
 class ReceiptInput:
     received_on: date
     account_id: int
-    commission_cents: int
+    commission_cents: int | None  # None conserva la comisión calculada para la venta.
 
 
 @dataclass(frozen=True)
@@ -82,6 +85,7 @@ class Totals:
     net_after_shipping_cents: int
     base_cents: int = 0
     vat_cents: int = 0
+    discount_cents: int = 0
 
 
 @dataclass(frozen=True)
@@ -121,7 +125,9 @@ class SalesFilter:
     aging: str | None = None
 
 
-def calculate_totals(lines, shipping_charged_cents, shipping_cost_cents, rate_percent, fixed_cents, *, vat_enabled=False, vat_rate=Decimal('19'), vat_included=False) -> Totals:
+def calculate_totals(lines, shipping_charged_cents, shipping_cost_cents, rate_percent, fixed_cents, *,
+                     vat_enabled=False, vat_rate=Decimal('19'), vat_included=False,
+                     discount_bps=0, discount_fixed_cents=0) -> Totals:
     if not lines:
         raise ValidationError({'productos': 'Agrega al menos un producto o servicio.'})
     for value in (shipping_charged_cents, shipping_cost_cents, fixed_cents):
@@ -136,13 +142,15 @@ def calculate_totals(lines, shipping_charged_cents, shipping_cost_cents, rate_pe
         subtotal += line.quantity * line.unit_price_cents
         check_cents(subtotal)
     from .vat import split_vat
-    base,vat,subtotal=split_vat(subtotal,vat_enabled,vat_rate,vat_included)
+    discount = discount_amount(subtotal, shipping_charged=shipping_charged_cents,
+                               discount_bps=discount_bps, discount_fixed_cents=discount_fixed_cents)
+    base,vat,subtotal=split_vat(subtotal-discount,vat_enabled,vat_rate,vat_included)
     total = subtotal + shipping_charged_cents
     check_cents(total)
     commission = int((Decimal(total)*rate_percent/100).quantize(Decimal('1'), rounding=ROUND_HALF_UP)) + fixed_cents
     if commission > total:
         raise ValidationError({'comision': 'La comisión no puede superar el total de la venta.'})
-    return Totals(subtotal,total,commission,total-commission,total-commission-shipping_cost_cents,base,vat)
+    return Totals(subtotal,total,commission,total-commission,total-commission-shipping_cost_cents,base,vat,discount)
 
 
 def validate_sale(draft: SaleDraft):

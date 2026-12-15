@@ -6,6 +6,15 @@ def format_cop(cents: int) -> str:
     return ('$ -' if cents < 0 else '$ ') + f'{whole:,}'.replace(',', '.') + f',{fraction:02d}'
 
 
+ROW_MENU_STYLE = '''
+QMenu { background: #ffffff; color: #233047; border: 1px solid #d7dfe9; }
+QMenu::item { padding: 8px 18px; }
+QMenu::item:selected:enabled { background: #e9efff; color: #2445b8; }
+QMenu::item:disabled { color: #98a2b3; background: transparent; }
+QMenu::separator { height: 1px; background: #e3e8f0; margin: 4px 10px; }
+'''
+
+
 STYLE = '''
 QWidget { font-family: "Noto Sans", "DejaVu Sans", sans-serif; font-size: 13px; color: #233047; }
 QMainWindow, QDialog { background: #f5f7fb; }

@@ -108,7 +108,12 @@ class SettingsPage(QWidget):
         tabs=QTabWidget();root.addWidget(tabs)
         from .business_settings import BusinessSettings
         from ..backup_archive import database_path
-        self.business=BusinessSettings(self.preferences,database_path(repository.connection).parent/'logo.png')
+        self.business = BusinessSettings(self.preferences, database_path(repository.connection).parent / 'logo.png',
+                                         repository.connection)
+        from .quote_design import edit_design
+        from ..quotes import QuotesRepository
+        self.business.quotes.clicked.connect(
+            lambda: edit_design(self, QuotesRepository(repository.connection), self.preferences))
         self.business.changed.connect(self.settings_changed.emit)
         tabs.addTab(self.business,'Mi negocio')
         root.addWidget(note('Nimbo · MIT © 2026 fandres. Utiliza Qt / PySide6 bajo LGPLv3. Licencias, avisos y sustitución de bibliotecas: consulta los archivos incluidos con el programa.'))
@@ -121,6 +126,10 @@ class SettingsPage(QWidget):
         display_box.addWidget(note('Desactivado de forma predeterminada. Esta preferencia se guarda en este equipo.'))
         self.display_error=note('','error');display_box.addWidget(self.display_error);display_box.addStretch()
         tabs.addTab(display,'Visualización')
+        from .monthly_goals import MonthlyGoalsSettings
+        self.monthly_goals = MonthlyGoalsSettings(self.preferences)
+        tabs.addTab(self.monthly_goals, 'Metas mensuales')
+        self.monthly_goals.changed.connect(self.settings_changed.emit)
         from ..quick_entries import QuickEntriesRepository
         quick_repository=QuickEntriesRepository(repository.connection)
         quick_page=QWidget();quick_box=QVBoxLayout(quick_page)
@@ -210,6 +219,7 @@ class SettingsPage(QWidget):
         self.method_editor=SettingsEditor(repository);self.account_editor=SettingsEditor(repository,False)
         from .unsaved_settings import UnsavedSettingsTracker
         self.unsaved_trackers=[UnsavedSettingsTracker(editor) for editor in (self.purchase_concepts.rules_editor,self.purchase_concepts,self.expense_categories,self.card_settings)]
+        self.unsaved_trackers.append(UnsavedSettingsTracker(self.monthly_goals))
         for title,editor in [('Formas de pago',self.method_editor),('Cuentas',self.account_editor),('Transportadoras',CarriersEditor(repository))]:
             scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(editor);tabs.addTab(scroll,title);editor.changed.connect(self.settings_changed.emit)
             self.unsaved_trackers.append(UnsavedSettingsTracker(editor))
@@ -218,11 +228,13 @@ class SettingsPage(QWidget):
         while tabs.count():tabs.removeTab(0)
         self.groups=tabs;self.sections={}
         for group,titles in [
-            ('General',['Mi negocio','Visualización','Ingreso rápido','Copias de seguridad']),
+            ('General',['Mi negocio','Visualización','Ingreso rápido','Copias de seguridad','Metas mensuales']),
             ('Ventas y compras',['Ventas','Costos de compras','IVA','Inventario','Transportadoras']),
             ('Dinero y gastos',['Cuentas','Formas de pago','Dinero / tarjetas','Gastos','Gastos del mes']),
         ]:
             sections=QTabWidget();sections.setAccessibleName('Ajustes de '+group)
+            if group == 'General':
+                sections.tabBar().setStyleSheet('QTabBar::tab { padding: 10px 10px; }')
             for title in titles:
                 caption={'Dinero / tarjetas':'Tarjetas','Gastos':'Categorías de gastos'}.get(title,title)
                 sections.addTab(pages[title],caption)

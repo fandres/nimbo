@@ -1,6 +1,7 @@
 from .numeric_spinbox import NumericSpinBox as QSpinBox
 """Venta rápida: catálogo, cobro y envío en una sola revisión."""
 from .vat_fields import VatFields
+from .discount_fields import DiscountFields
 from ..vat import sale_line_amounts
 from .completion import enable_unique_tab
 from uuid import uuid4
@@ -16,6 +17,7 @@ from ..storage import FieldError, StorageError
 from .style import STYLE,format_cop
 from .sale_due_date import DueDateField
 from .sale_summary import SaleSummary
+from .customer_receipt import export_receipt, preview_receipt
 from .preferences import DisplayPreferences
 from .sales_widgets import note,amount,date_edit,account_combo,cents_text,error_text,ToggleSwitch,SelectAllEdit,shipping_method_combo
 
@@ -87,7 +89,12 @@ class SaleDialog(QDialog):
              'alias':self.customer_alias,'phone':self.customer_phone})
         self.customer_extras_toggle.toggled.connect(self.customer_extras.setVisible)
         self._update_identification_requirement()
-        self.product_card,products=card('Productos',left)
+        self.product_card,products=card('',left)
+        product_heading=QHBoxLayout()
+        product_heading.addWidget(note('Productos','cardTitle'), 1)
+        self.discount = DiscountFields()
+        product_heading.addWidget(self.discount)
+        products.addLayout(product_heading)
         self.product=QComboBox();self.product.setEditable(True);self.product.setInsertPolicy(QComboBox.NoInsert);self.product.setLineEdit(SelectAllEdit())
         self.product.lineEdit().setPlaceholderText('Busca por código o nombre');self.product.setToolTip('Selecciona un producto y presiona Enter o Agregar.')
         self.product.addItem('',None);self.products={p.id:p for p in catalog.list_products(active=True)}
@@ -256,6 +263,13 @@ class SaleDialog(QDialog):
         self.initial_payment_summary=note('');self.initial_payment_summary.setStyleSheet('background: #eef5ff; border-radius: 8px; padding: 8px;');summary_box.addWidget(self.initial_payment_summary);self.initial_payment_summary.hide()
         warning=note('Revisa los importes antes de guardar.');self.review_warning=warning;warning.setStyleSheet('background: #fff1d1; color: #925400; border-radius: 8px; padding: 8px;');summary_box.addWidget(warning)
         self.error=note('','error');self.error.hide();summary_box.addWidget(self.error)
+        self.sale_pdf = QCheckBox('Generar comprobante de venta · PDF')
+        summary_box.addWidget(self.sale_pdf)
+        self.preview = QPushButton('Vista previa')
+        self.preview.setToolTip('Revisar el comprobante antes de registrar la venta.')
+        self.preview.setObjectName('secondaryAction')
+        self.preview.clicked.connect(lambda: self.persist(preview=True))
+        summary_box.addWidget(self.preview)
         self.save=QPushButton('Guardar venta');self.save.setObjectName('primary');self.save.setMinimumHeight(44);summary_box.addWidget(self.save)
         cancel=QPushButton('Cancelar');cancel.setObjectName('quietAction');summary_box.addWidget(cancel)
         right.addStretch()
@@ -269,6 +283,7 @@ class SaleDialog(QDialog):
         self.received.clicked.connect(self.touch_state);self.received.toggled.connect(self.payment_state);self.commission.textEdited.connect(self.touch_commission)
         self.adjust_fee.toggled.connect(self._adjust_fee)
         self.fee_rate.textChanged.connect(self._fee_edited);self.fee_fixed.textChanged.connect(self._fee_edited)
+        self.discount.changed.connect(self.recalculate)
         self.vat.changed.connect(self._vat_changed)
         self.withholding.toggled.connect(self.recalculate)
         self.withholding.toggled.connect(self._update_retention_requirement)
@@ -309,6 +324,8 @@ class SaleDialog(QDialog):
                 section.layout().setContentsMargins(12 if compact else 18,6 if compact else 14,12 if compact else 18,6 if compact else 14)
                 section.layout().setSpacing(3 if compact else 10)
             target=self.compact_footer_layout if compact else self.summary_box
+            target.addWidget(self.sale_pdf)
+            target.addWidget(self.preview)
             target.addWidget(self.save);target.addWidget(self.cancel)
             self.compact_footer.setVisible(compact)
             self.review_warning.setVisible(not compact)
@@ -371,22 +388,27 @@ class SaleDialog(QDialog):
             self.line_editors.append((quantity,price))
             quantity.valueChanged.connect(lambda value,row=i:self.update_line(row))
             price.textChanged.connect(lambda text,row=i:self.update_line(row))
-            self._line_total(i)
         self._sync_stock_limits()
         self.products_hint.setVisible(not self.lines)
         self.table.setToolTip('Edita la cantidad o el precio directamente en la tabla.')
         self.recalculate()
 
-    def _line_total(self,row):
-        try:value=format_cop(sale_line_amounts(self.lines,self.vat.enabled.isChecked(),self.vat.values()['vat_rate'],self.vat.included.isChecked())[row])
-        except ValidationError:value='Revisa el IVA'
-        item=QTableWidgetItem(value);item.setTextAlignment(Qt.AlignRight|Qt.AlignVCenter);self.table.setItem(row,3,item)
+    def _line_totals(self, discount_cents):
+        amounts = sale_line_amounts(self.lines, self.vat.enabled.isChecked(), self.vat.values()['vat_rate'],
+                                    self.vat.included.isChecked(), discount_cents=discount_cents)
+        header = self.table.horizontalHeaderItem(3)
+        header.setText('Total neto' if discount_cents else 'Total')
+        header.setToolTip('Incluye el descuento proporcional y el IVA aplicable.' if discount_cents else '')
+        for row, total in enumerate(amounts):
+            item = QTableWidgetItem(format_cop(total))
+            item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.table.setItem(row, 3, item)
 
     def update_line(self,row):
         try:
             quantity,price=self.line_editors[row]
             self.lines[row]=replace(self.lines[row],quantity=quantity.value(),unit_price_cents=money(price.text()))
-            self._sync_stock_limits();self._line_total(row);self.recalculate();self.show_error('')
+            self._sync_stock_limits();self.recalculate();self.show_error('')
         except ValidationError as error:
             self.table.setItem(row,3,QTableWidgetItem('Revisa el precio'))
             self.summary.setText(error_text(error));self.show_error(error_text(error))
@@ -577,7 +599,6 @@ class SaleDialog(QDialog):
     def _vat_changed(self):
         self.vat_hint.setVisible(self.vat.enabled.isChecked())
         self.recalculate()
-        for row in range(len(self.lines)):self._line_total(row)
 
     def _adjust_fee(self,enabled):
         self.fee_fields.setVisible(enabled)
@@ -600,14 +621,17 @@ class SaleDialog(QDialog):
         self.method_info.setText(f'{self.selected_method.provider or self.selected_method.name} · {rate} % + {format_cop(fixed)}'+(' · Ajuste para esta venta' if self.adjust_fee.isChecked() else ' · Automática'))
         return rate,fixed
 
-    def totals(self):
-        if not self.selected_method:raise ValidationError({'pago':'Selecciona una forma de pago.'})
+    def totals(self, *, preview=False):
+        if not preview and not self.selected_method:
+            raise ValidationError({'pago':'Selecciona una forma de pago.'})
         charged=money(self.shipping_charged.text()) if self.shipping.isChecked() else 0
         cost=money(self.shipping_cost.text()) if self.shipping.isChecked() else 0
         self._validate_line_edits()
-        base=calculate_totals(tuple(self.lines),charged,cost,Decimal(0),0,**self.vat.values())
+        base=calculate_totals(tuple(self.lines),charged,cost,Decimal(0),0,**self.vat.values(),**self.discount.values())
+        if not self.selected_method:
+            return base
         rate,fixed=self._fee(base.total_cents)
-        return calculate_totals(tuple(self.lines),charged,cost,rate,fixed,**self.vat.values())
+        return calculate_totals(tuple(self.lines),charged,cost,rate,fixed,**self.vat.values(),**self.discount.values())
 
     def _validate_line_edits(self):
         for line,(quantity,price) in zip(self.lines,getattr(self,'line_editors',[])):
@@ -620,7 +644,7 @@ class SaleDialog(QDialog):
         try:
             self._validate_line_edits()
             charged=money(self.shipping_charged.text()) if self.shipping.isChecked() else 0
-            totals=calculate_totals(tuple(self.lines),charged,0,Decimal(0),0,**self.vat.values())
+            totals=calculate_totals(tuple(self.lines),charged,0,Decimal(0),0,**self.vat.values(),**self.discount.values())
             self.withholding_amount.setText('Valor retenido: '+format_cop(informative_withholding(totals.total_cents)))
         except ValidationError:
             self.withholding_amount.setText('Completa los importes para calcular la retención.')
@@ -631,13 +655,18 @@ class SaleDialog(QDialog):
         self.initial_payment_summary.setVisible(partial)
         self.summary.headings[2].setText('Ingreso de este abono' if partial else 'Te queda después')
         try:
-            t=self.totals()
-            for row in range(min(len(self.lines),self.table.rowCount())):self._line_total(row)
+            t=self.totals(preview=True)
+            self._line_totals(t.discount_cents)
+            if not self.selected_method:
+                self.summary.setText('Selecciona una forma de pago.')
+                self.summary.values[0].setText(format_cop(t.total_cents))
+                self.summary.show_discount(t.discount_cents)
+                return
             if not self.commission_touched:self.commission.setText(cents_text(t.commission_cents))
             actual=money(self.commission.text()) if self.received.isChecked() else t.commission_cents
             cost=money(self.shipping_cost.text()) if self.shipping.isChecked() else 0
             if actual>t.total_cents:raise ValidationError({'comision':'La comisión supera el total.'})
-            self.summary.update_amounts(t.subtotal_cents,t.total_cents,actual,cost,self.received.isChecked(),self.withholding.isChecked(),vat_cents=t.vat_cents,base_cents=t.base_cents,vat_enabled=self.vat.enabled.isChecked())
+            self.summary.update_amounts(t.subtotal_cents,t.total_cents,actual,cost,self.received.isChecked(),self.withholding.isChecked(),vat_cents=t.vat_cents,base_cents=t.base_cents,vat_enabled=self.vat.enabled.isChecked(),discount_cents=t.discount_cents)
             if partial:
                 from ..sale_payments import payment_allocation
                 try:
@@ -647,7 +676,13 @@ class SaleDialog(QDialog):
                     self.summary.details[2].setText('Ingreso neto a la cuenta de este abono. Los costos de envío se registran por separado.')
                 except (StorageError,ValidationError) as error:
                     self.initial_payment_summary.setText(error_text(error));self.summary.values[2].setText('—')
-        except ValidationError as e:self.summary.setText(error_text(e))
+        except ValidationError as e:
+            self.summary.setText(error_text(e))
+            if partial:
+                self.initial_payment_summary.setText(error_text(e))
+            if 'descuento' in e.errors or 'iva' in e.errors:
+                for row in range(self.table.rowCount()):
+                    self.table.setItem(row, 3, QTableWidgetItem('—'))
 
     def validate_fields(self):
         self._update_identification_requirement()
@@ -673,6 +708,9 @@ class SaleDialog(QDialog):
                 field._validation_reveal=lambda:self.delivery_toggle.setChecked(True)
                 issues.append(amount_issue(field,label,field is self.shipping_cost and self.shipping_paid.isChecked()))
         if not any(issues):
+            issue = self.discount.issue(self.lines, money(self.shipping_charged.text()) if self.shipping.isChecked() else 0)
+            if issue:
+                return check(self, [issue], self.error, clear_message_on_edit=True)
             total=self.totals()
             if self.received.isChecked() and self.receipt_mode.currentData()=='partial' and money(self.initial_payment.text())>total.total_cents:
                 issues.append((self.initial_payment,'El abono supera el total de la venta.'))
@@ -680,17 +718,41 @@ class SaleDialog(QDialog):
                 issues.append((self.commission,'La comisión supera el total de la venta.'))
         return check(self,issues,self.error)
 
-    def persist(self):
+    def preview_document(self, draft, totals, receipt, initial_payment):
+        received = (initial_payment if initial_payment is not None else totals.total_cents) if receipt else 0
+        sale = dict(id=None, sold_on=draft.sold_on.isoformat(), invoice_ref=draft.invoice_ref.strip(),
+                    customer_name=draft.customer_name.strip(),
+                    customer_identification=draft.customer_identification.strip(),
+                    lines=[dict(name=self.products[line.product_id].name, quantity=line.quantity,
+                                unit_price_cents=line.unit_price_cents) for line in draft.lines],
+                    shipping_charged_cents=draft.shipping_charged_cents, vat_enabled=draft.vat_enabled,
+                    vat_rate=str(draft.vat_rate), vat_included=draft.vat_included, vat_cents=totals.vat_cents,
+                    discount_cents=totals.discount_cents, discount_bps=draft.discount_bps,
+                    total_cents=totals.total_cents, return_credit_cents=0, received_cents=received,
+                    pending_cents=totals.total_cents - received,
+                    due_on=draft.due_on.isoformat() if draft.due_on else None,
+                    payments=[dict(method_name=self.selected_method.name)] if receipt else [])
+        preview_receipt(self, self.sales, self.preferences, sale)
+
+    def persist(self, *, preview=False):
         if self.saved_id is not None:return
         self.save.setEnabled(False)
         try:
             if not self.validate_fields():return
-            self.totals()
-            draft=SaleDraft(self.sold_on.date().toPython(),self.invoice.text(),tuple(self.lines),self.selected_method.id,self.account.currentData(),self.shipping.isChecked(),money(self.shipping_charged.text()) if self.shipping.isChecked() else 0,money(self.shipping_cost.text()) if self.shipping.isChecked() else 0,due_on=None if self.due.isHidden() else self.due.value(),customer_name=self.customer.text(),carrier_id=self.carrier.currentData() if self.shipping.isChecked() else None,destination_city=self.city.text() if self.shipping.isChecked() else "",has_withholding=self.withholding.isChecked(),tracking_number=self.tracking.text() if self.shipping.isChecked() else "",customer_identification=self.customer_identification.text(),customer_email=self.customer_email.text(),customer_alias=self.customer_alias.text(),customer_phone=self.customer_phone.text(),**self.vat.values(),commission_override=self._fee(self.totals().total_cents) if self.adjust_fee.isChecked() else None)
+            totals = self.totals()
+            draft=SaleDraft(self.sold_on.date().toPython(),self.invoice.text(),tuple(self.lines),self.selected_method.id,self.account.currentData(),self.shipping.isChecked(),money(self.shipping_charged.text()) if self.shipping.isChecked() else 0,money(self.shipping_cost.text()) if self.shipping.isChecked() else 0,due_on=None if self.due.isHidden() else self.due.value(),customer_name=self.customer.text(),carrier_id=self.carrier.currentData() if self.shipping.isChecked() else None,destination_city=self.city.text() if self.shipping.isChecked() else "",has_withholding=self.withholding.isChecked(),tracking_number=self.tracking.text() if self.shipping.isChecked() else "",customer_identification=self.customer_identification.text(),customer_email=self.customer_email.text(),customer_alias=self.customer_alias.text(),customer_phone=self.customer_phone.text(),**self.vat.values(),**self.discount.values(),commission_override=self._fee(totals.total_cents) if self.adjust_fee.isChecked() else None)
             receipt=ReceiptInput(self.receipt_date.date().toPython(),self.account.currentData(),money(self.commission.text())) if self.received.isChecked() else None
             shipping=ShippingPaymentInput(self.shipping_date.date().toPython(),self.shipping_account.currentData(),self.shipping_method.currentData()) if self.shipping.isChecked() and self.shipping_paid.isChecked() else None
-            result=self.sales.create(draft,request_id=self.request_id,expected_method=self.selected_method,receipt=receipt,shipping_payment=shipping,contact_id=self.contact_picker.selected_id,initial_payment_cents=money(self.initial_payment.text()) if self.received.isChecked() and self.receipt_mode.currentData()=='partial' else None)
-            self.saved_id=result['id'];self.saved.emit(self.saved_id);self.accept()
+            initial_payment = (money(self.initial_payment.text())
+                               if receipt and self.receipt_mode.currentData() == 'partial' else None)
+            if preview:
+                self.preview_document(draft, totals, receipt, initial_payment)
+                return
+            result=self.sales.create(draft,request_id=self.request_id,expected_method=self.selected_method,receipt=receipt,shipping_payment=shipping,contact_id=self.contact_picker.selected_id,initial_payment_cents=initial_payment)
+            self.saved_id=result['id'];self.saved.emit(self.saved_id)
+            if self.sale_pdf.isChecked():
+                export_receipt(self, self.sales, self.preferences, self.saved_id)
+            self.accept()
         except FieldError as exc:
             show_field_error(self, exc, self.error, account=self.account, receipt_date=self.receipt_date,
                              commission=self.commission, amount=self.initial_payment)

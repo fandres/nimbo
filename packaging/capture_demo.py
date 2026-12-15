@@ -51,6 +51,17 @@ for index, name in [(0,'informe-ventas'), (3,'rentabilidad')]:
     panel = window.reports_page.panels[index]
     panel.apply_period('month')
     capture(name)
+window.navigate('settings')
+goals = window.settings_page.monthly_goals
+window.settings_page.sections['General'].setCurrentWidget(goals)
+for key, amount in [('sales', '1.600.000'), ('expenses', '600.000'), ('profit', '480.000')]:
+    goals.enabled_goals[key].setChecked(True)
+    goals.amounts[key].setText(amount)
+goals.save.click()
+assert preferences.monthly_goals() == {'sales': 160000000, 'expenses': 60000000, 'profit': 48000000}
+capture('configuracion-metas')
+window.navigate('home')
+capture('metas')
 manifest.update(captured_on=str(date.today()), size='1440x1000', renderer='Qt QWidget.grab, offscreen; interfaz real sin retoques')
 (output/'datos.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+'\n')
 window.close()

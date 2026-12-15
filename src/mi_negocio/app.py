@@ -34,7 +34,8 @@ def data_directory() -> Path:
 def smoke_test() -> int:
     """Comprueba Qt, SQLite y arranque usando solo datos temporales."""
     from tempfile import TemporaryDirectory
-    from PySide6.QtCore import QTimer
+    from PySide6.QtCore import QSettings, QTimer
+    from .ui.pdf_preview import PdfPreview
     application = QApplication.instance() or QApplication(sys.argv)
     configure_identity(application)
     assert not application.windowIcon().pixmap(32,32).isNull(), "Missing bundled Nimbo icon"
@@ -42,8 +43,12 @@ def smoke_test() -> int:
         with DatabaseInstanceLock(Path(temporary) / 'smoke.sqlite3') as guard:
             repository = CatalogRepository(guard.database_path)
             try:
-                window = MainWindow(repository)
+                prefs = DisplayPreferences(QSettings(str(Path(temporary) / 'prefs.ini'), QSettings.IniFormat))
+                window = MainWindow(repository, preferences=prefs)
                 window.show()
+                preview = PdfPreview(window, 'Prueba', None, '<p>Nimbo</p>')
+                assert preview.viewer.pageCount() == 1 and preview.buffer.data().startsWith(b'%PDF')
+                preview.close()
                 QTimer.singleShot(100, application.quit)
                 result = application.exec()
                 assert repository.connection.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'

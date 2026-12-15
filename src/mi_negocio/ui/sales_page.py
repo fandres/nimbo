@@ -15,7 +15,7 @@ from ..sales_analytics import comparison_dates,summarize_sales
 from .sales_dashboard import SalesDashboard
 from ..storage import StorageError
 from .sales_widgets import note,date_edit
-from .style import format_cop
+from .style import ROW_MENU_STYLE, format_cop
 from .sale_dialog import SaleDialog
 from .filter_popup import FilterPopup
 from .sales_widgets import AmountEdit,error_text
@@ -23,10 +23,13 @@ from ..sales import money
 from ..catalog import ValidationError
 from .sale_detail_dialog import SaleDetailDialog
 from .sales_report import build_sales_report
+from .customer_receipt import export_receipt
 from .money_report import write_money_pdf
 
 
 from .quick_entry_dialog import QuickEntryDialog, PendingEntries, quick_button
+from .quotes_page import QuotesPage
+from .preferences import DisplayPreferences
 
 class SaleRowDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index):
@@ -55,20 +58,26 @@ class SalesPage(QWidget):
     opening_failed=Signal(str)
     def __init__(self,catalog,settings,sales,parent=None,preferences=None):
         super().__init__(parent);self.catalog=catalog;self.settings=settings;self.sales=sales;self.dialog=None;self.rows=[]
-        self.preferences=preferences
+        self.preferences=preferences or DisplayPreferences()
         root=QVBoxLayout(self);root.setContentsMargins(24,18,24,18)
         header=QHBoxLayout();header.addWidget(note('Ventas','heading'))
-        header.addWidget(note('Registra tus ventas y confirma el dinero cuando llegue.'),1)
+        self.subtitle = note('Registra tus ventas y confirma el dinero cuando llegue.')
+        header.addWidget(self.subtitle, 1)
         returns=QPushButton('Devoluciones');header.addWidget(returns);returns.clicked.connect(self.open_returns)
         self.quick=quick_button();header.addWidget(self.quick);self.quick.clicked.connect(lambda:self.open_quick())
         new=QPushButton('+ Nueva venta');new.setObjectName('primary');header.addWidget(new);root.addLayout(header)
         self.tabs=QTabBar();self.tabs.addTab('Resumen');self.tabs.addTab('Movimientos');self.tabs.setExpanding(False)
+        self.tabs.addTab('Cotizaciones')
         self.tabs.setStyleSheet('QTabBar::tab { padding: 10px 16px; background: transparent; border-bottom: 2px solid transparent; } QTabBar::tab:selected { color: #315bea; border-bottom: 2px solid #315bea; }')
         root.addWidget(self.tabs)
         self.pages=QStackedWidget();self.dashboard=SalesDashboard();self.dashboard.movements_requested.connect(self.open_summary_movements);self.movements=QWidget();movement_box=QVBoxLayout(self.movements);movement_box.setContentsMargins(0,0,0,0)
         self.dashboard.recent_requested.connect(self.open_recent_movement)
         self.dashboard.all_recent_requested.connect(lambda: self.tabs.setCurrentIndex(1))
         self.pages.addWidget(self.dashboard);self.pages.addWidget(self.movements);self.tabs.currentChanged.connect(self.pages.setCurrentIndex)
+        self.quotes = QuotesPage(catalog, settings, self.preferences)
+        self.pages.addWidget(self.quotes)
+        self.quotes.converted.connect(self.changed)
+        self.quotes.open_sale.connect(self.open_sale_detail)
         summary=QHBoxLayout();summary.setSpacing(32)
         for title,attr,color in [('TOTAL DEL FILTRO','total_amount','#162e50'),('RECIBIDO DE ESTAS VENTAS','received_amount','#137844'),('POR COBRAR','pending_amount','#975d00')]:
             box=QVBoxLayout();box.setSpacing(4)
@@ -78,9 +87,21 @@ class SalesPage(QWidget):
             setattr(self,attr,label);box.addWidget(label);summary.addLayout(box)
         summary.addStretch();self.export_button=QPushButton('Exportar PDF');self.export_button.clicked.connect(self.export_pdf);summary.addWidget(self.export_button);movement_box.addLayout(summary)
         self.export_status=note('');self.export_status.hide();movement_box.addWidget(self.export_status)
-        self.summary_caption=note('');root.addWidget(self.summary_caption)
+        self.sales_filters = QWidget()
+        filters = QVBoxLayout(self.sales_filters)
+        filters.setContentsMargins(0, 0, 0, 0)
+        root.addWidget(self.sales_filters)
+        def show_tab(index):
+            quoting = self.pages.widget(index) is self.quotes
+            self.sales_filters.setVisible(not quoting)
+            self.subtitle.setText('Prepara propuestas sin reservar existencias ni registrar cobros.'
+                                  if quoting else 'Registra tus ventas y confirma el dinero cuando llegue.')
+            for action in (returns, self.quick, new):
+                action.setVisible(not quoting)
+        self.tabs.currentChanged.connect(show_tab)
+        self.summary_caption=note('');filters.addWidget(self.summary_caption)
         self.filter_group=QFrame();bar=QHBoxLayout(self.filter_group);bar.setContentsMargins(0,6,0,0)
-        root.addWidget(self.filter_group)
+        filters.addWidget(self.filter_group)
         self.search=QLineEdit();self.search.setClearButtonEnabled(True);self.search.setPlaceholderText('Buscar cliente, código, producto o factura')
         self.state=QComboBox();self.state.addItem('Todos los estados',None);self.state.addItem('Sin pagar completamente',False);self.state.addItem('Recibido',True);self.state.addItem('Recibido parcialmente','partial')
         self.account=QComboBox();self.account.addItem('Todas las cuentas',None)
@@ -123,7 +144,7 @@ class SalesPage(QWidget):
         self.more_popup.finish()
         self.date_button.clicked.connect(lambda:self.date_popup.open_below(self.date_button))
         self.more_button.clicked.connect(lambda:self.more_popup.open_below(self.more_button))
-        self.chips=QHBoxLayout();self.chip_buttons=[];root.addLayout(self.chips)
+        self.chips=QHBoxLayout();self.chip_buttons=[];filters.addLayout(self.chips)
         self.min_total.textChanged.connect(self.refresh_sales);self.max_total.textChanged.connect(self.refresh_sales)
         self.month.currentIndexChanged.connect(self._month_changed);self.year.currentIndexChanged.connect(self._year_changed)
         self.use_dates.toggled.connect(self._custom_dates)
@@ -141,12 +162,14 @@ class SalesPage(QWidget):
         self.menu_shortcut.setContext(Qt.WidgetWithChildrenShortcut)
         self.menu_shortcut.activated.connect(self.show_keyboard_menu)
         self.quick_pending=PendingEntries(sales.connection,'sales');movement_box.addWidget(self.quick_pending);self.quick_pending.open_requested.connect(self.open_quick)
-        self.error=note('','error');self.error.hide();root.addWidget(self.error);root.addWidget(self.pages,1);self.count=note('');movement_box.addWidget(self.count);detail=QPushButton('Ver detalle / Cobrar');movement_box.addWidget(detail)
+        self.error=note('','error');self.error.hide();filters.addWidget(self.error);root.addWidget(self.pages,1);self.count=note('');movement_box.addWidget(self.count);detail=QPushButton('Ver detalle / Cobrar');movement_box.addWidget(detail)
         new.clicked.connect(self.open_new_sale);detail.clicked.connect(self.open_detail);self.table.cellDoubleClicked.connect(self.open_detail)
         self.detail_button=detail;detail.setEnabled(False)
         self.table.itemSelectionChanged.connect(lambda:detail.setEnabled(selected_row(self.table)>=0))
         for signal in (self.aging.currentIndexChanged,self.vat_filter.currentIndexChanged,self.validity.currentIndexChanged,self.search.textChanged,self.withholding.currentIndexChanged,self.state.currentIndexChanged,self.account.currentIndexChanged,self.use_dates.toggled,self.start.dateChanged,self.end.dateChanged):signal.connect(self.refresh_sales)
-        self.new_shortcut=QShortcut(QKeySequence('Ctrl+N'),self);self.new_shortcut.setContext(Qt.WindowShortcut);self.new_shortcut.setEnabled(False);self.new_shortcut.activated.connect(self.open_new_sale)
+        self.new_shortcut=QShortcut(QKeySequence('Ctrl+N'),self);self.new_shortcut.setContext(Qt.WindowShortcut);self.new_shortcut.setEnabled(False)
+        self.new_shortcut.activated.connect(
+            lambda: self.quotes.open_editor() if self.pages.currentWidget() is self.quotes else self.open_new_sale())
         self.refresh_accounts();self.refresh_sales()
 
     def build_sale_menu(self,row):
@@ -155,7 +178,7 @@ class SalesPage(QWidget):
         active=not sale['cancelled_at'];editable=active and permissions['edit']
         has_returns=bool(self.sales.connection.execute('SELECT 1 FROM customer_returns WHERE sale_id=?',(key,)).fetchone())
         menu=QMenu(self)
-        menu.setStyleSheet('QMenu { background: #ffffff; color: #233047; border: 1px solid #d7dfe9; } QMenu::item { padding: 8px 18px; } QMenu::item:selected:enabled { background: #e9efff; color: #2445b8; } QMenu::item:disabled { color: #98a2b3; background: transparent; } QMenu::separator { height: 1px; background: #e3e8f0; margin: 4px 10px; }')
+        menu.setStyleSheet(ROW_MENU_STYLE)
         def action(label,callback,enabled=True):
             a=menu.addAction(label);a.setEnabled(enabled);a.triggered.connect(callback)
         action('Ver venta',lambda:self.open_sale_detail(key))
@@ -164,6 +187,13 @@ class SalesPage(QWidget):
         action('Cambiar vencimiento' if sale['due_on'] else 'Asignar vencimiento',
                lambda: self.open_due_date(sale), editable and sale['pending_cents'] > 0)
         action('Historial de cobros',lambda:self.open_payments(key))
+        menu.addSeparator()
+        action('Comprobante de venta · PDF',
+               lambda: export_receipt(self, self.sales, self.preferences, key), active)
+        last_payment = sale['payments'][-1]['id'] if sale['payments'] else None
+        action('Comprobante del último pago · PDF',
+               lambda: export_receipt(self, self.sales, self.preferences, key, last_payment),
+               active and last_payment is not None)
         menu.addSeparator()
         for label,target,enabled in [('Editar productos','edit_lines',editable and not has_returns and not sale['receipt']),
             ('Modificar envío' if sale['shipping_enabled'] else 'Registrar envío','shipping',editable and not has_returns),
@@ -196,7 +226,7 @@ class SalesPage(QWidget):
         if self.dialog and self.dialog.isVisible():self.dialog.raise_();return
         from .receipt_dialog import ReceiptDialog
         try:
-            self.dialog=ReceiptDialog(key,self.settings,self.sales,self.window(),partial=partial)
+            self.dialog=ReceiptDialog(key,self.settings,self.sales,self.window(),partial=partial,preferences=self.preferences)
             self.dialog.saved.connect(self.changed);self.dialog.show()
         except StorageError as e:self.error.setText(str(e));self.error.show()
 
@@ -212,7 +242,7 @@ class SalesPage(QWidget):
     def open_payments(self,key):
         if self.dialog and self.dialog.isVisible():self.dialog.raise_();return
         from .payment_history import PaymentHistoryDialog
-        self.dialog=PaymentHistoryDialog(key,self.sales,self.window())
+        self.dialog=PaymentHistoryDialog(key,self.sales,self.window(),preferences=self.preferences)
         self.dialog.saved.connect(self.changed);self.dialog.show()
 
     def detail_action(self,key,target):
@@ -452,7 +482,12 @@ class SalesPage(QWidget):
             button.clicked.connect(clear);self.chips.addWidget(button);self.chip_buttons.append(button)
         self.chips.addStretch()
 
-    def changed(self,*args):self.refresh_sales();self.sales_changed.emit()
+    def changed(self,*args):
+        if self.quotes.isVisible():
+            row = self.quotes.selected()
+            self.quotes.refresh(select=row['id'] if row else None)
+        self.refresh_sales()
+        self.sales_changed.emit()
 
     def open_quick(self,entry_id=None):
         if self.dialog and self.dialog.isVisible():self.dialog.raise_();return
@@ -482,8 +517,8 @@ class SalesPage(QWidget):
                 self.dialog.changed.connect(self.changed);self.dialog.show();return
             if collect:
                 from .receipt_dialog import ReceiptDialog
-                self.dialog=ReceiptDialog(key,self.settings,self.sales,self.window())
-            else:self.dialog=SaleDetailDialog(key,self.settings,self.sales,self.window())
+                self.dialog=ReceiptDialog(key,self.settings,self.sales,self.window(),preferences=self.preferences)
+            else:self.dialog=SaleDetailDialog(key,self.settings,self.sales,self.window(),preferences=self.preferences)
             self.dialog.saved.connect(self.changed);self.dialog.show()
         except StorageError as e:self.error.setText(str(e));self.error.show();self.opening_failed.emit(str(e))
 

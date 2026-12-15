@@ -5,10 +5,11 @@ from ..sales import SaleLineInput,money
 from .sales_widgets import amount,note
 from .form_validation import check,choice,amount_issue
 from .style import STYLE
+from .discount_fields import DiscountFields
 
 
 class SaleLinesDialog(QDialog):
-    def __init__(self,connection,lines,parent=None):
+    def __init__(self,connection,lines,parent=None, *, discount=None, shipping_charged=0):
         super().__init__(parent)
         self.setWindowTitle('Corregir productos de la venta');self.resize(900,480);self.setStyleSheet(STYLE)
         self.rows=[];self.result_lines=None
@@ -22,6 +23,9 @@ class SaleLinesDialog(QDialog):
         root.addWidget(self.table,1)
         for line in lines:self.add_line(line)
         add=QPushButton('+ Agregar producto');add.clicked.connect(lambda:self.add_line());root.addWidget(add)
+        self.shipping_charged = shipping_charged
+        self.discount = DiscountFields(**(discount or {}))
+        root.addWidget(self.discount)
         self.error=note('','error');root.addWidget(self.error)
         footer=QHBoxLayout();cancel=QPushButton('Cancelar');apply=QPushButton('Aplicar al detalle');apply.setObjectName('primary')
         footer.addWidget(cancel);footer.addWidget(apply);root.addLayout(footer)
@@ -49,5 +53,10 @@ class SaleLinesDialog(QDialog):
             issues.extend([choice(product,'un producto'),amount_issue(price,'Precio')])
         if not self.rows:issues.append((self.table,'Agrega al menos un producto o servicio.'))
         if not check(self,issues,self.error):return
-        self.result_lines=tuple(SaleLineInput(p.currentData(),q.value(),money(v.text())) for p,q,v,_ in self.rows)
+        lines=tuple(SaleLineInput(p.currentData(),q.value(),money(v.text())) for p,q,v,_ in self.rows)
+        if not check(self, [self.discount.issue(lines, self.shipping_charged)], self.error,
+                     clear_message_on_edit=True):
+            return
+        self.result_lines=lines
+        self.result_discount=self.discount.values()
         self.accept()

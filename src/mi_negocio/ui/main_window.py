@@ -126,6 +126,7 @@ class MainWindow(QMainWindow):
         if logo_path is not None:
             self.settings_page.business.logo_path=Path(logo_path)
             self.settings_page.business.refresh_preview()
+        preferences.business_logo_path = self.settings_page.business.logo_path
         from .demo_window import open_demo
         self.settings_page.business.open_demo.clicked.connect(
             lambda: open_demo(self, self.settings_page.business.logo_path.parent))
@@ -157,7 +158,9 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.inventory_page)
         self.settings_page.settings_changed.connect(self.inventory_page.refresh)
         self.pages.addWidget(self.purchases_page)
-        self.home_page = HomePage(repository, self, sales=sales, purchases_available=True, expenses_available=True)
+        self.home_page = HomePage(repository, self, sales=sales, purchases_available=True, expenses_available=True,
+                                  preferences=preferences)
+        self.home_page.profit_requested.connect(self.open_home_profit)
         self.home_page.new_expense_requested.connect(self.expenses_page.open_new_expense)
         self.home_page.new_purchase_requested.connect(self.purchases_page.open_new_purchase)
         self.purchases_page.opening_failed.connect(self.show_sale_error)
@@ -258,7 +261,7 @@ class MainWindow(QMainWindow):
     def open_expense_sale(self,key):
         from .sale_detail_dialog import SaleDetailDialog
         try:
-            dialog=SaleDetailDialog(key,self.sales_page.settings,self.sales_page.sales,self)
+            dialog=SaleDetailDialog(key,self.sales_page.settings,self.sales_page.sales,self,preferences=self.sales_page.preferences)
             self.expenses_page.sale_dialog=dialog
             dialog.saved.connect(self.sales_page.changed)
             dialog.show()
@@ -275,6 +278,12 @@ class MainWindow(QMainWindow):
 
     def open_home_sales(self,start,end):
         self.navigate('sales');self.sales_page.show_period(start,end)
+
+    def open_home_profit(self):
+        panel = next(p for p in self.reports_page.panels if p.kind == 'profitability')
+        panel.clear_filters()
+        self.reports_page.tabs.setCurrentWidget(panel)
+        self.navigate('reports')
 
     def open_home_expenses(self,start,end):
         self.navigate('expenses');self.expenses_page.show_period(start,end)

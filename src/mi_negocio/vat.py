@@ -21,10 +21,10 @@ def split_vat(amount, enabled=False, rate=Decimal('19'), included=False):
         return amount,tax,amount+tax
 
 
-def sale_line_amounts(lines, enabled=False, rate=Decimal('19'), included=False):
+def sale_line_amounts(lines, enabled=False, rate=Decimal('19'), included=False, *, discount_cents=0):
     """Reparte el total final por acumulados; la suma conserva todos los centavos."""
     amounts=[line.quantity*line.unit_price_cents for line in lines]
-    total=sum(amounts);gross=split_vat(total,enabled,rate,included)[2]
+    total=sum(amounts);gross=split_vat(total-discount_cents,enabled,rate,included)[2]
     if not total:return [0]*len(amounts)
     result=[];cumulative=previous=0
     for amount in amounts:

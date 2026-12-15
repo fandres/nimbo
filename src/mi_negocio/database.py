@@ -8,7 +8,7 @@ from .expenses_schema import migrate_expenses
 from .money_schema import migrate_money
 
 
-SCHEMA_VERSION = 37
+SCHEMA_VERSION = 42
 
 
 def backup_database(connection, path):
@@ -224,6 +224,21 @@ def open_database(path: Path):
                     if 'due_on' not in {r[1] for r in connection.execute('PRAGMA table_info(sales)')}:
                         connection.execute('ALTER TABLE sales ADD COLUMN due_on TEXT')
                     connection.execute('PRAGMA user_version=37')
+                if connection.execute("PRAGMA user_version").fetchone()[0] == 37:
+                    from .quotes import migrate_quotes
+                    migrate_quotes(connection)
+                if connection.execute("PRAGMA user_version").fetchone()[0] == 38:
+                    from .quotes import migrate_quote_design
+                    migrate_quote_design(connection)
+                if connection.execute("PRAGMA user_version").fetchone()[0] == 39:
+                    from .quotes import migrate_quote_paper
+                    migrate_quote_paper(connection)
+                if connection.execute("PRAGMA user_version").fetchone()[0] == 40:
+                    from .document_design import migrate_receipt_design
+                    migrate_receipt_design(connection)
+                if connection.execute("PRAGMA user_version").fetchone()[0] == 41:
+                    from .discounts import migrate_discounts
+                    migrate_discounts(connection)
         connection.execute('SELECT id,code FROM products LIMIT 0')
         return connection
     except (OSError, sqlite3.Error, StorageError) as error:

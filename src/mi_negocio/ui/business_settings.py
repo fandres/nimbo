@@ -2,16 +2,79 @@
 from pathlib import Path
 from PySide6.QtCore import Qt, Signal, QSaveFile, QIODevice
 from PySide6.QtGui import QImage, QPixmap
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, QLabel, QFileDialog
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton,
+                               QLabel, QFileDialog, QDialog, QFormLayout, QCheckBox, QPlainTextEdit)
+from ..document_design import PageDesign, receipt_design, save_receipt_design
+from ..storage import StorageError, operation
+from .document_design import DocumentDesignDialog
 from .sales_widgets import note
+
+
+class ReceiptDesignDialog(DocumentDesignDialog):
+    def __init__(self, preferences, connection, pixmap, parent=None):
+        super().__init__(receipt_design(connection), 'Comprobantes y estados de cuenta',
+                         'El contacto, el logo y el diseño de página se comparten. Cada mensaje se guarda por separado.',
+                         'Contacto y mensajes', parent)
+        self.setWindowTitle('Personalizar comprobantes y estados de cuenta')
+        self.preferences = preferences
+        self.connection = connection
+        show_logo = QCheckBox('Mostrar el logo de mi negocio')
+        show_logo.setChecked(preferences.show_receipt_logo())
+        logos = QFormLayout()
+        self.logo_box.addLayout(logos)
+        if not pixmap.isNull():
+            preview = QLabel()
+            preview.setPixmap(pixmap.scaled(92, 58, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            preview.setAlignment(Qt.AlignCenter)
+            preview.setEnabled(show_logo.isChecked())
+            show_logo.toggled.connect(preview.setEnabled)
+            logos.addRow(preview, show_logo)
+        else:
+            logos.addRow(show_logo)
+            logos.addRow(note('Para incluir tu logo, cárgalo en Mi negocio → Cargar / cambiar logo.'))
+        form = QFormLayout(self.details)
+        form.setVerticalSpacing(12)
+        contact, message = preferences.receipt_text()
+        contact_edit = QLineEdit(contact)
+        contact_edit.setPlaceholderText('Teléfono, correo o dirección del negocio')
+        contact_edit.setMaxLength(160)
+        form.addRow('Contacto', contact_edit)
+        self.message = QPlainTextEdit()
+        self.statement_message = QPlainTextEdit()
+        for field, label, value, hint in [
+            (self.message, 'Comprobantes de venta y pago', message,
+             'Escribe un agradecimiento, tus horarios o las condiciones de la venta.'),
+            (self.statement_message, 'Estado de cuenta', preferences.statement_message(),
+             'Ej. Medios de pago o dónde enviar el comprobante de una transferencia.'),
+        ]:
+            field.setAccessibleName('Mensaje final · ' + label)
+            field.setPlainText(value)
+            field.setTabChangesFocus(True)
+            field.setMinimumHeight(4 * field.fontMetrics().lineSpacing() + 24)
+            field.setPlaceholderText(hint)
+            field.setStyleSheet(
+                'QPlainTextEdit { background: white; border: 1px solid #d7dfe9; border-radius: 7px; padding: 7px; }'
+                'QPlainTextEdit:focus { border: 2px solid #315dde; }')
+            form.addRow(label, field)
+        form.addRow(note('Pulsa Enter para cambiar de línea. Deja un mensaje vacío para omitirlo.'))
+        self.contact = contact_edit
+        self.show_logo = show_logo
+
+    def save_design(self):
+        with operation(self.connection):
+            save_receipt_design(self.connection, PageDesign(**self.page_values()))
+            self.preferences.set_receipt_text(self.contact.text(), self.message.toPlainText(),
+                                              show_logo=self.show_logo.isChecked(),
+                                              statement_message=self.statement_message.toPlainText())
 
 
 class BusinessSettings(QWidget):
     changed = Signal()
 
-    def __init__(self, preferences, logo_path):
+    def __init__(self, preferences, logo_path, connection):
         super().__init__()
         self.preferences = preferences
+        self.connection = connection
         self.logo_path = Path(logo_path)
         box = QVBoxLayout(self)
         box.addWidget(note('Nombre del emprendimiento', 'cardTitle'))
@@ -32,9 +95,28 @@ class BusinessSettings(QWidget):
         self.status = note('');box.addWidget(self.status)
         self.open_demo = QPushButton('Explorar la papelería de ejemplo')
         self.open_demo.setToolTip('Prueba Nimbo con datos ficticios en una sesión independiente.')
-        box.addWidget(self.open_demo, alignment=Qt.AlignLeft)
+        actions = QHBoxLayout()
+        self.receipts = QPushButton('Personalizar comprobantes')
+        self.receipts.setToolTip('Diseño de los comprobantes de venta y pago y del estado de cuenta.')
+        self.receipts.clicked.connect(self.edit_receipts)
+        actions.addWidget(self.receipts)
+        self.quotes = QPushButton('Personalizar cotizaciones')
+        actions.addWidget(self.quotes)
+        actions.addWidget(self.open_demo)
+        actions.addStretch()
+        box.addLayout(actions)
         box.addStretch()
         self.refresh_preview()
+
+    def edit_receipts(self):
+        try:
+            dialog = ReceiptDesignDialog(self.preferences, self.connection, self.preview.pixmap(), self)
+        except StorageError as exc:
+            self.status.setText(str(exc))
+            return
+        if dialog.exec() == QDialog.Accepted:
+            self.status.setText('Datos de los comprobantes guardados.')
+        dialog.deleteLater()
 
     def refresh_preview(self):
         pixmap = QPixmap(str(self.logo_path)) if self.logo_path.is_file() else QPixmap()

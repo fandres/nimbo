@@ -3,8 +3,8 @@ from datetime import date, datetime
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QIODevice, QMarginsF, QSaveFile
-from PySide6.QtGui import QFont, QPageLayout, QPageSize, QPdfWriter, QTextDocument, QTextOption
+from PySide6.QtCore import QIODevice, QMarginsF, QRectF, QSaveFile, QSizeF, Qt, QUrl
+from PySide6.QtGui import QFont, QPageLayout, QPageSize, QPainter, QPdfWriter, QTextDocument, QTextOption
 
 from .style import format_cop
 
@@ -82,26 +82,98 @@ def build_money_report(rows, start, end, account_name, query='', account_id=None
         </body></html>'''
 
 
-def write_money_pdf(path, html, *, title='Nimbo · Movimientos de dinero'):
+def _print_with_background(writer, document, background, frame_margins, header, footer):
+    """Reserve the header/footer before pagination and repeat the artwork on every sheet."""
+    paper = QRectF(0, 0, writer.width(), writer.height())
+    mm = writer.resolution() / 25.4
+    top, bottom = frame_margins or (12, 12)
+    if header:
+        top = header[1]
+    if footer:
+        bottom = footer[1]
+    content = QRectF(paper.adjusted(14 * mm, top * mm, -14 * mm, -bottom * mm).toRect())
+    target = QRectF(paper)
+    if background is not None and not frame_margins:
+        target.setSize(QSizeF(background.size()).scaled(content.size() * 0.75, Qt.KeepAspectRatio))
+        target.moveCenter(paper.center())
+    bands = []
+    for band, y in ((header, 0), (footer, content.bottom())):
+        if band:
+            image, height_mm = band
+            area = QRectF(content.left(), y + 3 * mm, content.width(), (height_mm - 6) * mm)
+            rect = QRectF()
+            rect.setSize(QSizeF(image.size()).scaled(area.size(), Qt.KeepAspectRatio))
+            rect.moveCenter(area.center())
+            bands.append((rect, image))
+    document.documentLayout().setPaintDevice(writer)
+    document.setDocumentMargin(0)
+    document.setPageSize(content.size())
+    painter = QPainter(writer)
+    if not painter.isActive():
+        raise OSError('No se pudo iniciar la impresión.')
+    try:
+        for index in range(document.pageCount()):
+            if index and not writer.newPage():
+                raise OSError('No se pudo crear una página.')
+            if background is not None:
+                painter.save()
+                if not frame_margins:
+                    painter.setOpacity(0.12)
+                painter.drawImage(target, background)
+                painter.restore()
+            for rect, image in bands:
+                painter.drawImage(rect, image)
+            painter.save()
+            offset = index * content.height()
+            painter.setClipRect(content)
+            painter.translate(content.left(), content.top() - offset)
+            document.drawContents(painter, QRectF(0, offset, content.width(), content.height()))
+            painter.restore()
+    finally:
+        painter.end()
+
+
+def render_pdf(output, html, **options):
+    writer = QPdfWriter(output)
+    writer.setCreator('Nimbo')
+    render_pages(writer, html, **options)
+
+
+def render_pages(writer, html, *, title='Nimbo · Movimientos de dinero',
+                    orientation=QPageLayout.Landscape, logo=None, photo=None,
+                    background=None, frame_margins=None, page_size=QPageSize.A4,
+                    header=None, footer=None):
+    if isinstance(writer, QPdfWriter):
+        writer.setTitle(title)
+    else:
+        writer.setDocName(title)
+    writer.setResolution(96)
+    artwork = background is not None or header is not None or footer is not None
+    margins = QMarginsF() if artwork else QMarginsF(12, 12, 12, 12)
+    writer.setPageLayout(QPageLayout(QPageSize(page_size), orientation, margins))
+    document = QTextDocument()
+    if logo is not None:
+        document.addResource(QTextDocument.ImageResource, QUrl('nimbo:logo'), logo)
+    if photo is not None:
+        document.addResource(QTextDocument.ImageResource, QUrl('nimbo:photo'), photo)
+    document.setDefaultFont(QFont('Sans Serif', 10))
+    option = document.defaultTextOption()
+    option.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+    document.setDefaultTextOption(option)
+    document.setHtml(html)
+    if not artwork:
+        document.print_(writer)
+    else:
+        _print_with_background(writer, document, background, frame_margins, header, footer)
+
+
+def write_money_pdf(path, html, **options):
     """Write atomically so cancellation/failure cannot truncate an existing report."""
     output = QSaveFile(str(Path(path)))
     if not output.open(QIODevice.WriteOnly):
         raise OSError(output.errorString())
     try:
-        writer = QPdfWriter(output)
-        writer.setTitle(title)
-        writer.setCreator('Nimbo')
-        writer.setResolution(96)
-        writer.setPageLayout(QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Landscape,
-                                        QMarginsF(12, 12, 12, 12)))
-        document = QTextDocument()
-        document.setDefaultFont(QFont('Sans Serif', 10))
-        option = document.defaultTextOption()
-        option.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
-        document.setDefaultTextOption(option)
-        document.setHtml(html)
-        document.print_(writer)
-        del writer
+        render_pdf(output, html, **options)
         if not output.commit():
             raise OSError(output.errorString())
     except Exception:

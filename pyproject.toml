@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nimbo"
-version = "0.9.0rc4"
+version = "1.0.0rc5"
 license = {file = "LICENSE"}
 authors = [{name = "fandres"}]
 description = "Nimbo: catálogo, ventas y cobros para emprendedores"
