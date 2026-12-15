@@ -11,14 +11,15 @@ Funciona con datos locales, sin depender de un servicio en la nube. Está escrit
 en **Python y Qt / PySide6**, utiliza **SQLite** y su código se distribuye bajo
 licencia **MIT**.
 
-> **[Descargar Nimbo 0.9.0-rc.4](https://github.com/fandres/nimbo/releases/tag/v0.9.0-rc.4)** · Versión preliminar para Linux, Windows y macOS.
-> Guarda una copia de seguridad antes de actualizar.
+> **[Descargar Nimbo 1.0.0-rc.5](https://github.com/fandres/nimbo/releases/tag/v1.0.0-rc.5)** · Versión preliminar para pruebas.
+>
+> Antes de actualizar, crea una copia de seguridad completa y cierra Nimbo. La RC5 actualiza la base de datos al esquema 42.
 
-![Inicio de Papel y Punto con ventas de seis meses, gastos, saldo disponible y cobros pendientes](docs/capturas/rc4/rc4-demo.png)
+![Inicio de Papel y Punto con metas mensuales, ventas de seis meses, gastos, saldo disponible y cobros pendientes](docs/capturas/papeleria/metas.png)
 
 **Prueba Nimbo sin introducir tus datos.** Al abrirlo por primera vez, selecciona **Probar la papelería de ejemplo**. Si ya usas Nimbo, ve a **Configuración → General → Mi negocio**. Los cambios que hagas en Papel y Punto se guardan por separado. Puedes reiniciar el ejemplo cuando quieras.
 
-[Ver la bienvenida](docs/capturas/rc4/rc4-welcome0.png) · [Configurar un negocio](docs/capturas/rc4/rc4-welcome1.png) · [Guía de la papelería](https://github.com/fandres/nimbo/blob/v0.9.0-rc.4/docs/demo-papeleria.md)
+[Ver la bienvenida](docs/capturas/rc4/rc4-welcome0.png) · [Configurar un negocio](docs/capturas/rc4/rc4-welcome1.png) · [Guía de la papelería](https://github.com/fandres/nimbo/blob/v1.0.0-rc.5/docs/demo-papeleria.md)
 
 ## Qué puedes hacer
 
@@ -37,24 +38,26 @@ Las comisiones y los envíos registrados en las ventas se reflejan en Gastos par
 no tener que introducirlos otra vez. Las reglas de costos de compra pueden
 configurarse por subtipo, con excepciones por producto.
 
-## Novedades de la RC4
+## Novedades de la RC5
 
-El asistente inicial permite crear un negocio, definir saldos o restaurar un respaldo. Ahora puedes acordar fechas de cobro, revisar la cartera vencida y planificar la reposición de productos. Consulta la [guía de cartera e inventario](https://github.com/fandres/nimbo/blob/v0.9.0-rc.4/docs/guias/cartera-y-reposicion.md) y las [notas de la RC4](https://github.com/fandres/nimbo/blob/v0.9.0-rc.4/docs/releases/0.9.0-rc.4.md).
+- Prepara [cotizaciones](https://github.com/fandres/nimbo/blob/v1.0.0-rc.5/docs/guias/cotizaciones.md) y conviértelas en ventas pendientes, con abono o con pago completo.
+- Aplica [descuentos comerciales](https://github.com/fandres/nimbo/blob/v1.0.0-rc.5/docs/guias/descuentos.md) en pesos o por porcentaje.
+- Personaliza tus comprobantes y estados de cuenta. Revisa la vista previa antes de guardar el PDF.
+- Define [metas mensuales](https://github.com/fandres/nimbo/blob/v1.0.0-rc.5/docs/guias/metas-mensuales.md) de ventas y utilidad y un presupuesto de gastos. Consulta el avance en Inicio.
 
-## Instalar la RC4
+[Notas de la RC5](https://github.com/fandres/nimbo/blob/v1.0.0-rc.5/docs/releases/1.0.0-rc.5.md) · [Guía de cartera e inventario](https://github.com/fandres/nimbo/blob/v1.0.0-rc.5/docs/guias/cartera-y-reposicion.md)
 
-Los paquetes preparados para esta versión son:
+## Instalar la RC5
+
+Los paquetes se identifican por sistema y arquitectura. Consulta los archivos disponibles en [GitHub Releases](https://github.com/fandres/nimbo/releases) y verifica su SHA-256.
 
 | Sistema | Archivo |
 | --- | --- |
-| Debian 13 · Intel/AMD de 64 bits | `Nimbo-0.9.0-rc.4-linux-x86_64.AppImage` |
-| Windows 11 · Intel/AMD de 64 bits | `Nimbo-0.9.0-rc.4-windows-x86_64.zip` |
-| macOS · Apple Silicon | `Nimbo-0.9.0-rc.4-macos-arm64.dmg` |
-| macOS · Intel | `Nimbo-0.9.0-rc.4-macos-x86_64.dmg` |
-| Fuentes y licencias de dependencias | `Nimbo-0.9.0-rc.4-sources.zip` |
-
-Consulta las descargas en [GitHub Releases](https://github.com/fandres/nimbo/releases).
-La RC4 se publica como **versión preliminar**, con sus archivos SHA256.
+| Debian 13 · Intel/AMD de 64 bits | `Nimbo-1.0.0-rc.5-linux-x86_64.AppImage` |
+| Windows 11 · Intel/AMD de 64 bits | `Nimbo-1.0.0-rc.5-windows-x86_64.zip` |
+| macOS · Apple Silicon | `Nimbo-1.0.0-rc.5-macos-arm64.dmg` |
+| macOS · Intel | `Nimbo-1.0.0-rc.5-macos-x86_64.dmg` |
+| Fuentes y licencias de dependencias | `Nimbo-1.0.0-rc.5-sources.zip` |
 
 ### Linux
 
@@ -62,14 +65,14 @@ Da permiso de ejecución al AppImage y ábrelo desde el administrador de archivo
 También puedes ejecutarlo desde una terminal:
 
 ```bash
-chmod +x Nimbo-0.9.0-rc.4-linux-x86_64.AppImage
-./Nimbo-0.9.0-rc.4-linux-x86_64.AppImage
+chmod +x Nimbo-1.0.0-rc.5-linux-x86_64.AppImage
+./Nimbo-1.0.0-rc.5-linux-x86_64.AppImage
 ```
 
 Si el sistema no puede montar el AppImage:
 
 ```bash
-./Nimbo-0.9.0-rc.4-linux-x86_64.AppImage --appimage-extract-and-run
+./Nimbo-1.0.0-rc.5-linux-x86_64.AppImage --appimage-extract-and-run
 ```
 
 El paquete se construye en Debian 13. Otras distribuciones Linux necesitan su
@@ -81,7 +84,7 @@ Extrae **todo el ZIP** en una carpeta y abre `Nimbo.exe`. Conserva la carpeta
 `_internal` junto al ejecutable. No necesitas instalar Python.
 
 El ejecutable aún no tiene firma digital. La prueba manual en Windows 11 sigue
-pendiente. Consulta la [guía de comprobación](https://github.com/fandres/nimbo/blob/v0.9.0-rc.4/docs/releases/PRUEBA-WINDOWS11.txt).
+pendiente. Consulta la [guía de comprobación](https://github.com/fandres/nimbo/blob/v1.0.0-rc.5/docs/releases/PRUEBA-WINDOWS11.txt).
 
 ### macOS
 
@@ -95,7 +98,7 @@ pendiente en equipos reales.
 ### Ventas y cobros
 
 En diciembre, Papel y Punto vendió $1.135.200. El informe muestra cuánto recibió
-y qué facturas suman los $54.000 que faltan por cobrar.
+y qué facturas suman los $30.000 que faltan por cobrar.
 
 ![Informe de ventas de diciembre con los importes recibidos y por cobrar](docs/capturas/papeleria/informe-ventas.png)
 
@@ -153,13 +156,13 @@ Antes de actualizar, crea un respaldo completo. No abras una versión antigua
 sobre una base que ya haya sido migrada. La aplicación impide abrir dos instancias
 sobre la misma base local.
 
-- [Guía de copias de seguridad y restauración](https://github.com/fandres/nimbo/blob/v0.9.0-rc.4/docs/guias/copias-de-seguridad.md)
-- [Guía de informes](https://github.com/fandres/nimbo/blob/v0.9.0-rc.4/docs/guias/informes.md)
-- [Alcance y validación de la primera beta](https://github.com/fandres/nimbo/blob/v0.9.0-rc.4/docs/releases/primera-beta.md)
+- [Guía de copias de seguridad y restauración](https://github.com/fandres/nimbo/blob/v1.0.0-rc.5/docs/guias/copias-de-seguridad.md)
+- [Guía de informes](https://github.com/fandres/nimbo/blob/v1.0.0-rc.5/docs/guias/informes.md)
+- [Alcance y validación de la primera beta](https://github.com/fandres/nimbo/blob/v1.0.0-rc.5/docs/releases/primera-beta.md)
 
 ## Estado y próximos pasos
 
-La RC4 está disponible para evaluación. La validación manual en equipos reales sigue pendiente.
+La RC5 está destinada a pruebas. La validación manual en equipos reales sigue pendiente.
 
 La rentabilidad depende de la trazabilidad del costo: las existencias sin costo
 conocido no se consideran gratuitas y los costos incompletos se identifican como
@@ -167,12 +170,11 @@ provisionales. El informe es una herramienta de gestión, no una liquidación fi
 
 Entre los pendientes están la contraseña opcional de acceso, códigos de barras,
 lectura asistida de facturas electrónicas.
-Consulta las [notas de futuras versiones](https://github.com/fandres/nimbo/blob/v0.9.0-rc.4/docs/releases/futuras-versiones.md).
+Consulta las [notas de futuras versiones](https://github.com/fandres/nimbo/blob/v1.0.0-rc.5/docs/releases/futuras-versiones.md).
 
 ## Ejecutar desde el código fuente
 
-Para ejecutar el programa desde las fuentes, usa el [código de la RC4](https://github.com/fandres/nimbo/tree/v0.9.0-rc.4)
-con Python 3.11 o posterior. Desde la carpeta del proyecto, ejecuta
+Descarga el [código de la RC5](https://github.com/fandres/nimbo/tree/v1.0.0-rc.5) y usa Python 3.11 o posterior. Desde la carpeta del proyecto, ejecuta
 
 ```bash
 python3 -m venv .venv
@@ -191,8 +193,8 @@ QT_QPA_PLATFORM=offscreen python -m pytest -q
 ```
 
 Las recetas de empaquetado usan Python 3.13 y las versiones fijadas en
-[`packaging/requirements.txt`](https://github.com/fandres/nimbo/blob/v0.9.0-rc.4/packaging/requirements.txt). Consulta la
-[guía de construcción](https://github.com/fandres/nimbo/blob/v0.9.0-rc.4/docs/releases/nimbo-alpha.md); sus antecedentes de alfas
+[`packaging/requirements.txt`](https://github.com/fandres/nimbo/blob/v1.0.0-rc.5/packaging/requirements.txt). Consulta la
+[guía de construcción](https://github.com/fandres/nimbo/blob/v1.0.0-rc.5/docs/releases/nimbo-alpha.md); sus antecedentes de alfas
 se conservan como documentación histórica.
 
 ## Reportar problemas y colaborar
@@ -213,8 +215,8 @@ Qt, PySide6, Shiboken y las demás dependencias conservan sus licencias propias.
 Los paquetes incluyen los avisos correspondientes y permiten sustituir las
 bibliotecas según las instrucciones de distribución.
 
-- [Avisos de terceros](https://github.com/fandres/nimbo/blob/v0.9.0-rc.4/docs/releases/THIRD-PARTY-NOTICES.txt)
-- [Sustitución de bibliotecas](https://github.com/fandres/nimbo/blob/v0.9.0-rc.4/docs/releases/REEMPLAZAR-BIBLIOTECAS.txt)
+- [Avisos de terceros](https://github.com/fandres/nimbo/blob/v1.0.0-rc.5/docs/releases/THIRD-PARTY-NOTICES.txt)
+- [Sustitución de bibliotecas](https://github.com/fandres/nimbo/blob/v1.0.0-rc.5/docs/releases/REEMPLAZAR-BIBLIOTECAS.txt)
 
 Si compartes los binarios, conserva sus avisos y acompáñalos con el archivo de
 fuentes de la misma versión.
