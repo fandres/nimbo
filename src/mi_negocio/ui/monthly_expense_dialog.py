@@ -91,7 +91,7 @@ class MonthlyExpenseDialog(QDialog):
                 active=bool(e['state'].currentData()) and not e['locked'];e['day'].setEnabled(active);e['account'].setEnabled(active);self.mark_dirty()
             state.currentIndexChanged.connect(state_changed);state_changed(0)
             for signal in (value.textChanged,interest.textChanged,day.dateChanged,account.currentIndexChanged):signal.connect(self.mark_dirty)
-        self.loading=False;self.dirty=False;self.error.setText('No hay conceptos seleccionados. Agrégalos en Configuración → Dinero y gastos → Gastos del mes.' if not templates else '')
+        self.loading=False;self.dirty=False;self.error.setText('No hay conceptos seleccionados. Agrégalos en Configuración → Gastos → Gastos del mes.' if not templates else '')
     def apply_common(self):
         for e in self.editors:
             if not e['locked']:

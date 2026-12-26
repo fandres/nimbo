@@ -4,6 +4,7 @@ from .style import DISABLED_BUTTON_STYLE
 from .attachments_dialog import attachment_button, with_attachment
 from PySide6.QtCore import Signal,Qt,QDate
 from datetime import date
+from html import escape
 from pathlib import Path
 from dataclasses import replace
 from calendar import monthrange
@@ -11,23 +12,24 @@ from PySide6.QtGui import QShortcut,QKeySequence,QColor
 from PySide6.QtWidgets import QWidget,QFrame,QSizePolicy,QVBoxLayout,QHBoxLayout,QPushButton,QLineEdit,QComboBox,QCheckBox,QTableWidget,QTableWidgetItem,QHeaderView,QTabBar,QStackedWidget,QFileDialog,QMessageBox,QMenu,QStyledItemDelegate
 from ..receivables import AGING_FILTERS, due_label, matches_aging
 from ..sales import SalesFilter
+from ..custom_fields import BUILTIN_COLUMNS
 from ..sales_analytics import comparison_dates,summarize_sales
 from .sales_dashboard import SalesDashboard
 from ..storage import StorageError
 from .sales_widgets import note,date_edit
 from .style import ROW_MENU_STYLE, format_cop
-from .sale_dialog import SaleDialog
+from .sale_actions import SaleActions
+from .internal_note import note_tip
+from .sales_sheet_model import sale_state
 from .filter_popup import FilterPopup
 from .sales_widgets import AmountEdit,error_text
 from ..sales import money
 from ..catalog import ValidationError
-from .sale_detail_dialog import SaleDetailDialog
 from .sales_report import build_sales_report
-from .customer_receipt import export_receipt
 from .money_report import write_money_pdf
 
 
-from .quick_entry_dialog import QuickEntryDialog, PendingEntries, quick_button
+from .quick_entry_dialog import PendingEntries
 from .quotes_page import QuotesPage
 from .preferences import DisplayPreferences
 
@@ -53,8 +55,26 @@ class PaymentBreakdownDelegate(SaleRowDelegate):
         if index.data(Qt.UserRole+20):option.text=''
 
 
-class SalesPage(QWidget):
+class MovementsTable(QTableWidget):
+    """Reserva espacio para cliente aunque se añadan columnas a la tabla."""
+    def __init__(self):
+        super().__init__(0, 8)
+        self.horizontalHeader().sectionResized.connect(self.fit_client)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_client()
+
+    def fit_client(self, column=-1, *_):
+        if column == 1 or self.columnCount() <= 8:
+            return
+        available = self.viewport().width() - sum(self.columnWidth(i) for i in range(self.columnCount()) if i != 1)
+        self.setColumnWidth(1, max(135, available))
+
+
+class SalesPage(QWidget, SaleActions):
     sales_changed=Signal()
+    permissions_requested=Signal()
     opening_failed=Signal(str)
     def __init__(self,catalog,settings,sales,parent=None,preferences=None):
         super().__init__(parent);self.catalog=catalog;self.settings=settings;self.sales=sales;self.dialog=None;self.rows=[]
@@ -63,18 +83,43 @@ class SalesPage(QWidget):
         header=QHBoxLayout();header.addWidget(note('Ventas','heading'))
         self.subtitle = note('Registra tus ventas y confirma el dinero cuando llegue.')
         header.addWidget(self.subtitle, 1)
+        from .sale_trash import UndoOperation, SaleTrashDialog
+        self.undo_sale = UndoOperation(self, sales.trash, 'Venta', self.changed)
+        root.addWidget(self.undo_sale)
+        self.trash_button = QPushButton('Papelera')
+        self.trash_button.setToolTip('Recuperar ventas eliminadas')
+        self.trash_button.clicked.connect(lambda: SaleTrashDialog(self).open())
+        header.addWidget(self.trash_button)
         returns=QPushButton('Devoluciones');header.addWidget(returns);returns.clicked.connect(self.open_returns)
-        self.quick=quick_button();header.addWidget(self.quick);self.quick.clicked.connect(lambda:self.open_quick())
-        new=QPushButton('+ Nueva venta');new.setObjectName('primary');header.addWidget(new);root.addLayout(header)
+        from .operation_templates import TemplateButton
+        self.template_button = TemplateButton(self, 'sale')
+        header.addWidget(self.template_button)
+        self.new_button = new = QPushButton('+ Nueva venta')
+        new.setObjectName('primary');header.addWidget(new);root.addLayout(header)
         self.tabs=QTabBar();self.tabs.addTab('Resumen');self.tabs.addTab('Movimientos');self.tabs.setExpanding(False)
-        self.tabs.addTab('Cotizaciones')
+        self.registered_tab = self.tabs.addTab('Ventas registradas')
+        self.quotes_tab = self.tabs.addTab('Cotizaciones')
+        self.tabs.setTabToolTip(self.registered_tab, 'Escribe una venta en la primera fila o pega varias desde Excel.')
         self.tabs.setStyleSheet('QTabBar::tab { padding: 10px 16px; background: transparent; border-bottom: 2px solid transparent; } QTabBar::tab:selected { color: #315bea; border-bottom: 2px solid #315bea; }')
-        root.addWidget(self.tabs)
+        tab_line = QHBoxLayout()
+        tab_line.addWidget(self.tabs, 1)
+        self.fields_button = QPushButton('+ Campos personalizados')
+        self.fields_button.setObjectName('quietAction')
+        self.fields_button.setCursor(Qt.PointingHandCursor)
+        self.fields_button.setToolTip('Agrega columnas a tus ventas, por ejemplo quién despachó o desde dónde.')
+        self.fields_button.clicked.connect(self.manage_fields)
+        tab_line.addWidget(self.fields_button)
+        root.addLayout(tab_line)
         self.pages=QStackedWidget();self.dashboard=SalesDashboard();self.dashboard.movements_requested.connect(self.open_summary_movements);self.movements=QWidget();movement_box=QVBoxLayout(self.movements);movement_box.setContentsMargins(0,0,0,0)
         self.dashboard.recent_requested.connect(self.open_recent_movement)
         self.dashboard.all_recent_requested.connect(lambda: self.tabs.setCurrentIndex(1))
         self.pages.addWidget(self.dashboard);self.pages.addWidget(self.movements);self.tabs.currentChanged.connect(self.pages.setCurrentIndex)
         self.quotes = QuotesPage(catalog, settings, self.preferences)
+        self.registered = None
+        self.sheet_container = QWidget()
+        self.sheet_layout = QVBoxLayout(self.sheet_container)
+        self.sheet_layout.setContentsMargins(0, 0, 0, 0)
+        self.pages.addWidget(self.sheet_container)
         self.pages.addWidget(self.quotes)
         self.quotes.converted.connect(self.changed)
         self.quotes.open_sale.connect(self.open_sale_detail)
@@ -93,20 +138,31 @@ class SalesPage(QWidget):
         root.addWidget(self.sales_filters)
         def show_tab(index):
             quoting = self.pages.widget(index) is self.quotes
-            self.sales_filters.setVisible(not quoting)
+            on_sheet = index == self.registered_tab
+            self.sales_filters.setVisible(not quoting and not on_sheet)
+            if on_sheet:
+                self.refresh_sheet(entering=True)
             self.subtitle.setText('Prepara propuestas sin reservar existencias ni registrar cobros.'
                                   if quoting else 'Registra tus ventas y confirma el dinero cuando llegue.')
-            for action in (returns, self.quick, new):
+            if on_sheet:
+                self.subtitle.setText('Cada fila es una venta. Las incompletas quedan pendientes.')
+            for action in (returns, self.fields_button, self.trash_button):
                 action.setVisible(not quoting)
+            self._show_entry_buttons()
         self.tabs.currentChanged.connect(show_tab)
         self.summary_caption=note('');filters.addWidget(self.summary_caption)
         self.filter_group=QFrame();bar=QHBoxLayout(self.filter_group);bar.setContentsMargins(0,6,0,0)
         filters.addWidget(self.filter_group)
-        self.search=QLineEdit();self.search.setClearButtonEnabled(True);self.search.setPlaceholderText('Buscar cliente, código, producto o factura')
+        self.search=QLineEdit();self.search.setClearButtonEnabled(True);self.search.setPlaceholderText('Buscar cliente, código, producto, factura o nota')
         self.state=QComboBox();self.state.addItem('Todos los estados',None);self.state.addItem('Sin pagar completamente',False);self.state.addItem('Recibido',True);self.state.addItem('Recibido parcialmente','partial')
         self.account=QComboBox();self.account.addItem('Todas las cuentas',None)
         self.date_button=QPushButton('Todos los meses');self.more_button=QPushButton('Más filtros')
-        for widget in (self.search,self.state,self.account,self.date_button,self.more_button):bar.addWidget(widget,1 if widget is self.search else 0)
+        self.scope = QComboBox()
+        self.scope.setAccessibleName('Buscar en')
+        self.scope.setToolTip('Selecciona un campo para ver las ventas con ese dato y buscar por su contenido.')
+        self.scope.setMaximumWidth(168)
+        self.scope.currentIndexChanged.connect(self.refresh_sales)
+        for widget in (self.search,self.scope,self.state,self.account,self.date_button,self.more_button):bar.addWidget(widget,1 if widget is self.search else 0)
         self.date_popup=FilterPopup('Fecha de venta',self)
         quick=QHBoxLayout();self.current_month_button=QPushButton('Este mes');self.quarter_button=QPushButton('Últimos 3 meses')
         quick.addWidget(self.current_month_button);quick.addWidget(self.quarter_button);self.date_popup.box.addLayout(quick)
@@ -148,118 +204,179 @@ class SalesPage(QWidget):
         self.min_total.textChanged.connect(self.refresh_sales);self.max_total.textChanged.connect(self.refresh_sales)
         self.month.currentIndexChanged.connect(self._month_changed);self.year.currentIndexChanged.connect(self._year_changed)
         self.use_dates.toggled.connect(self._custom_dates)
-        self.table=QTableWidget(0,8);self.table.setHorizontalHeaderLabels(['Fecha','Cliente','Factura','Total · COP','Forma de pago','Cuenta','Estado','Acciones']);self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.table.verticalHeader().hide();self.table.verticalHeader().setDefaultSectionSize(44);self.table.setSelectionBehavior(QTableWidget.SelectRows);self.table.setSelectionMode(QTableWidget.SingleSelection);self.table.setEditTriggers(QTableWidget.NoEditTriggers);movement_box.addWidget(self.table,1)
+        self.table = MovementsTable()
+        self.table.setHorizontalHeaderLabels(BUILTIN_COLUMNS['sales'])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table.verticalHeader().hide()
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        movement_box.addWidget(self.table,1)
         self.table.verticalHeader().setDefaultSectionSize(66)
-        for column,width in [(0,105),(2,65),(3,155),(4,135),(5,130),(6,105),(7,210)]:
-            self.table.horizontalHeader().setSectionResizeMode(column,QHeaderView.Fixed);self.table.setColumnWidth(column,width)
         self.table.setShowGrid(False)
         self.table.setItemDelegate(SaleRowDelegate(self.table))
         self.table.setItemDelegateForColumn(6,StatusBadgeDelegate(self.table))
         self.table.setItemDelegateForColumn(3,PaymentBreakdownDelegate(self.table))
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self.show_sale_menu)
+        self.table.horizontalHeader().setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.horizontalHeader().customContextMenuRequested.connect(self.show_columns_menu)
+        self.column_fields = []
+        self.field_config = None
         self.menu_shortcut=QShortcut(QKeySequence('Shift+F10'),self.table)
         self.menu_shortcut.setContext(Qt.WidgetWithChildrenShortcut)
         self.menu_shortcut.activated.connect(self.show_keyboard_menu)
         self.quick_pending=PendingEntries(sales.connection,'sales');movement_box.addWidget(self.quick_pending);self.quick_pending.open_requested.connect(self.open_quick)
         self.error=note('','error');self.error.hide();filters.addWidget(self.error);root.addWidget(self.pages,1);self.count=note('');movement_box.addWidget(self.count);detail=QPushButton('Ver detalle / Cobrar');movement_box.addWidget(detail)
-        new.clicked.connect(self.open_new_sale);detail.clicked.connect(self.open_detail);self.table.cellDoubleClicked.connect(self.open_detail)
+        new.clicked.connect(self.open_new_sale);detail.clicked.connect(self.open_detail);self.table.cellDoubleClicked.connect(self.open_cell)
         self.detail_button=detail;detail.setEnabled(False)
         self.table.itemSelectionChanged.connect(lambda:detail.setEnabled(selected_row(self.table)>=0))
         for signal in (self.aging.currentIndexChanged,self.vat_filter.currentIndexChanged,self.validity.currentIndexChanged,self.search.textChanged,self.withholding.currentIndexChanged,self.state.currentIndexChanged,self.account.currentIndexChanged,self.use_dates.toggled,self.start.dateChanged,self.end.dateChanged):signal.connect(self.refresh_sales)
         self.new_shortcut=QShortcut(QKeySequence('Ctrl+N'),self);self.new_shortcut.setContext(Qt.WindowShortcut);self.new_shortcut.setEnabled(False)
         self.new_shortcut.activated.connect(
-            lambda: self.quotes.open_editor() if self.pages.currentWidget() is self.quotes else self.open_new_sale())
+            lambda: self.quotes.open_editor() if self.pages.currentWidget() is self.quotes else self.start_sale())
+        self.apply_sale_modes()
         self.refresh_accounts();self.refresh_sales()
 
-    def build_sale_menu(self,row):
-        if not 0<=row<len(self.rows):return None
-        key=self.rows[row]['id'];sale=self.sales.get(key);permissions=self.sales.permissions()
-        active=not sale['cancelled_at'];editable=active and permissions['edit']
-        has_returns=bool(self.sales.connection.execute('SELECT 1 FROM customer_returns WHERE sale_id=?',(key,)).fetchone())
-        menu=QMenu(self)
+    def _show_entry_buttons(self):
+        visible = self.tabs.currentIndex() != self.quotes_tab
+        self.new_button.setVisible(visible and self.preferences.sale_mode_enabled('form'))
+        self.template_button.setVisible(visible and self.preferences.sale_mode_enabled('templates'))
+
+    def apply_sale_modes(self):
+        sheet = self.preferences.sale_mode_enabled('sheet')
+        if not sheet and self.tabs.currentIndex() == self.registered_tab:
+            self.tabs.setCurrentIndex(1)
+        self.tabs.setTabVisible(self.registered_tab, sheet)
+        self._show_entry_buttons()
+        target = 'la hoja de ventas' if sheet else 'el detalle de la venta'
+        self.table.setToolTip(f'Doble clic para abrir {target}. Clic derecho para ver acciones.')
+        self.quick_pending.table.horizontalHeaderItem(2).setText(
+            'Por completar · doble clic para editar' if sheet else 'Por completar · activa la tabla en Configuración')
+
+    def start_sale(self):
+        mode = self.preferences.preferred_sale_mode()
+        if mode == 'form':
+            self.open_new_sale()
+        elif mode == 'sheet':
+            self.open_sheet()
+        elif mode == 'templates':
+            if self.tabs.currentIndex() == self.quotes_tab:
+                self.tabs.setCurrentIndex(1)
+            self.template_button.click()
+
+    def manage_fields(self, checked=False, *, create=False):
+        from .custom_fields import FieldsDialog
+        if self.dialog and self.dialog.isVisible():
+            self.dialog.raise_()
+            return
+        self.dialog = FieldsDialog(self.sales.fields, self.window())
+        self.dialog.panel.changed.connect(self.refresh_sales)
+        self.dialog.open()
+        if create:
+            self.dialog.panel.edit()
+
+    def columns_menu(self):
+        menu = QMenu(self)
         menu.setStyleSheet(ROW_MENU_STYLE)
-        def action(label,callback,enabled=True):
-            a=menu.addAction(label);a.setEnabled(enabled);a.triggered.connect(callback)
-        action('Ver venta',lambda:self.open_sale_detail(key))
-        action('Registrar abono',lambda:self.open_payment(key,True),editable and sale['collection_pending_cents']>0)
-        action('Cobrar saldo restante',lambda:self.open_payment(key,False),editable and sale['collection_pending_cents']>0)
-        action('Cambiar vencimiento' if sale['due_on'] else 'Asignar vencimiento',
-               lambda: self.open_due_date(sale), editable and sale['pending_cents'] > 0)
-        action('Historial de cobros',lambda:self.open_payments(key))
+        for column in (0, 2, 3, 4, 5, 6):
+            action = menu.addAction(self.table.horizontalHeaderItem(column).text())
+            action.setCheckable(True)
+            action.setChecked(not self.table.isColumnHidden(column))
+            action.triggered.connect(lambda visible, c=column: self.toggle_column(c, visible))
         menu.addSeparator()
-        action('Comprobante de venta · PDF',
-               lambda: export_receipt(self, self.sales, self.preferences, key), active)
-        last_payment = sale['payments'][-1]['id'] if sale['payments'] else None
-        action('Comprobante del último pago · PDF',
-               lambda: export_receipt(self, self.sales, self.preferences, key, last_payment),
-               active and last_payment is not None)
+        for field in self.sales.fields.list():
+            action = menu.addAction(field.name)
+            action.setCheckable(True)
+            action.setChecked(field.in_list)
+            action.triggered.connect(lambda visible, f=field: self.toggle_column(f, visible))
         menu.addSeparator()
-        for label,target,enabled in [('Editar productos','edit_lines',editable and not has_returns and not sale['receipt']),
-            ('Modificar envío' if sale['shipping_enabled'] else 'Registrar envío','shipping',editable and not has_returns),
-            ('Modificar comisiones','commission',editable and not has_returns and not sale['receipt']),
-            ('Registrar devolución','register_return',active),('Ver devoluciones / reembolsos','show_returns',has_returns),
-            ('Historial de cambios','show_history',True),('Anular venta','cancel_sale',active and permissions['cancel'] and not has_returns)]:
-            action(label,lambda checked=False,t=target:self.detail_action(key,t),enabled)
-        if permissions['delete']:action('Eliminar venta',lambda:self.detail_action(key,'delete_sale'),not has_returns)
-        action('Documentos adjuntos',lambda:self.open_documents(key))
+        menu.addAction('+ Agregar campo personalizado', lambda: self.manage_fields(create=True))
+        menu.addAction('Administrar campos personalizados', self.manage_fields)
         return menu
+
+    def toggle_column(self, column, visible):
+        try:
+            if isinstance(column, int):
+                self.sales.fields.set_visible(str(column), visible)
+            else:
+                self.sales.fields.save(replace(column, in_list=visible))
+            self.refresh_sales()
+        except StorageError as exc:
+            self.error.setText(str(exc))
+            self.error.show()
+
+    def show_columns_menu(self, pos):
+        menu = self.columns_menu()
+        menu.exec(self.table.horizontalHeader().mapToGlobal(pos))
+        menu.deleteLater()
+
+    def configure_columns(self):
+        fields, hidden = self.sales.fields.list(), self.sales.fields.hidden()
+        if self.field_config == (fields, hidden):
+            return
+        self.field_config = fields, hidden
+        self.column_fields = [f for f in fields if f.in_list]
+        header = self.table.horizontalHeader()
+        self.table.setColumnCount(8 + len(self.column_fields))
+        compact = bool(self.column_fields)
+        self.table.setStyleSheet('QTableWidget::item {padding: 6px 3px;} QHeaderView::section {padding: 12px 3px;}'
+                                 if compact else '')
+        header.setSectionResizeMode(1, QHeaderView.Fixed if compact else QHeaderView.Stretch)
+        widths = (92, 62, 114, 105, 89, 88, 124) if compact else (105, 65, 155, 135, 130, 105, 210)
+        for i, width in zip((0,2,3,4,5,6,7), widths):
+            header.setSectionResizeMode(i, QHeaderView.Fixed)
+            self.table.setColumnWidth(i, width)
+        for i in (0, 2, 3, 4, 5, 6):
+            self.table.setColumnHidden(i, str(i) in hidden)
+        for i, field in enumerate(self.column_fields):
+            col = i + 8
+            label = QTableWidgetItem(field.name)
+            label.setToolTip(field.name + ' · Doble clic en una celda para editar. Clic derecho para gestionar columnas.')
+            self.table.setHorizontalHeaderItem(col, label)
+            header.setSectionResizeMode(col, QHeaderView.Interactive)
+            self.table.setColumnWidth(col, min(240, max(105, self.fontMetrics().horizontalAdvance(field.name)+18)))
+            header.moveSection(header.visualIndex(col), i+2)
+        self.table.fit_client()
+        selected = self.scope.currentData()
+        self.scope.blockSignals(True)
+        self.scope.clear()
+        self.scope.addItem('Todos los campos', None)
+        for field in fields:
+            if field.searchable:
+                self.scope.addItem(field.name, field.key)
+        self.scope.setCurrentIndex(max(0, self.scope.findData(selected)))
+        self.scope.setVisible(self.scope.count() > 1)
+        self.scope.blockSignals(False)
+
+    def open_cell(self, row, col):
+        if not 0 <= row < len(self.rows):
+            return
+        if col < 8:
+            self.open_sheet(sale_id=self.rows[row]['id'])
+        else:
+            self.open_values(self.rows[row]['id'], [self.column_fields[col-8]])
+
+    def build_sale_menu(self, row):
+        if 0 <= row < len(self.rows):
+            return self.sale_menu(self.rows[row]['id'])
 
     def show_sale_menu(self,pos):
         row=self.table.rowAt(pos.y())
         if row<0:return
         self.table.selectRow(row)
         menu=self.build_sale_menu(row)
-        if menu:menu.exec(self.table.viewport().mapToGlobal(pos))
+        if menu:
+            menu.exec(self.table.viewport().mapToGlobal(pos))
+            menu.deleteLater()
 
     def show_keyboard_menu(self):
         row=selected_row(self.table)
         if row<0:return
         menu=self.build_sale_menu(row)
-        if menu:menu.exec(self.table.viewport().mapToGlobal(self.table.visualItemRect(self.table.item(row,0)).center()))
-
-    def open_documents(self,key):
-        from .attachments_dialog import AttachmentsDialog
-        dialog=AttachmentsDialog(self.sales.connection,'sale',key,self);dialog.exec();self.changed()
-
-    def open_payment(self,key,partial=False):
-        if self.dialog and self.dialog.isVisible():self.dialog.raise_();return
-        from .receipt_dialog import ReceiptDialog
-        try:
-            self.dialog=ReceiptDialog(key,self.settings,self.sales,self.window(),partial=partial,preferences=self.preferences)
-            self.dialog.saved.connect(self.changed);self.dialog.show()
-        except StorageError as e:self.error.setText(str(e));self.error.show()
-
-    def open_due_date(self, sale):
-        from .sale_due_date import DueDateDialog
-        if self.dialog and self.dialog.isVisible():
-            self.dialog.raise_()
-            return
-        self.dialog = DueDateDialog(self.sales, sale, self.window())
-        self.dialog.saved.connect(self.changed)
-        self.dialog.show()
-
-    def open_payments(self,key):
-        if self.dialog and self.dialog.isVisible():self.dialog.raise_();return
-        from .payment_history import PaymentHistoryDialog
-        self.dialog=PaymentHistoryDialog(key,self.sales,self.window(),preferences=self.preferences)
-        self.dialog.saved.connect(self.changed);self.dialog.show()
-
-    def detail_action(self,key,target):
-        if self.dialog and self.dialog.isVisible():self.dialog.raise_();return
-        if target=='commission':
-            from .commission_dialog import CommissionDialog
-            self.dialog=CommissionDialog(key,self.sales,self.window())
-            self.dialog.saved.connect(self.changed);self.dialog.show();return
-        if target=='shipping' and not self.sales.get(key)['shipping_enabled']:
-            from .sale_shipping_dialog import SaleShippingDialog
-            self.dialog=SaleShippingDialog(key,self.settings,self.sales,self.window())
-            self.dialog.saved.connect(self.changed);self.dialog.show();return
-        self.open_sale_detail(key)
-        if not isinstance(self.dialog,SaleDetailDialog) or self.dialog.sale_id!=key:return
-        if target=='shipping':
-            self.dialog.scroll.ensureWidgetVisible(self.dialog.sections[2]);self.dialog.tracking.setFocus()
-        else:getattr(self.dialog,target)()
+        if menu:
+            menu.exec(self.table.viewport().mapToGlobal(self.table.visualItemRect(self.table.item(row,0)).center()))
+            menu.deleteLater()
 
     def open_returns(self):
         from .customer_returns import ReturnsDialog
@@ -332,12 +449,17 @@ class SalesPage(QWidget):
 
     def refresh_sales(self,*args):
         try:
+            self.configure_columns()
+            if self.tabs.currentIndex() == self.registered_tab:
+                self.refresh_sheet()
+            self.search.setPlaceholderText('Buscar en ' + self.scope.currentText() if self.scope.currentData() else
+                'Buscar cliente, producto o campo…' if self.scope.count() > 1 else 'Buscar cliente, código, producto, factura o nota')
             self.quick_pending.refresh()
             if self.use_dates.isChecked() and self.start.date()>self.end.date():raise StorageError('La fecha inicial debe ser anterior o igual a la final.')
             month=self.month.currentData()
             start=date(self.year.currentData(),month,1) if month else (self.start.date().toPython() if self.use_dates.isChecked() else None)
             end=date(self.year.currentData(),month,monthrange(self.year.currentData(),month)[1]) if month else (self.end.date().toPython() if self.use_dates.isChecked() else None)
-            filters=SalesFilter(start,end,self.account.currentData(),False if self.state.currentData()=='partial' else self.state.currentData(),self.search.text(),self.withholding.currentData(),self.validity.currentData(),self.vat_filter.currentData(),partial=True if self.state.currentData()=='partial' else None, aging=self.aging.currentData())
+            filters=SalesFilter(start,end,self.account.currentData(),False if self.state.currentData()=='partial' else self.state.currentData(),self.search.text(),self.withholding.currentData(),self.validity.currentData(),self.vat_filter.currentData(),partial=True if self.state.currentData()=='partial' else None, aging=self.aging.currentData(), custom_key=self.scope.currentData())
             prior_dates=comparison_dates(start,end,date.today(),bool(month))
             previous=self.sales.list_sales(replace(filters,start=prior_dates[0],end=prior_dates[1])) if prior_dates else []
             self.rows=self.sales.list_sales(filters)
@@ -361,7 +483,7 @@ class SalesPage(QWidget):
             for line in lines:descriptions.setdefault(line['sale_id'],[]).append(line['name'])
             self.table.setRowCount(len(self.rows))
             for i,s in enumerate(self.rows):
-                for j,value in enumerate([s['sold_on'],s['customer_name'] or '—',s['invoice_ref'] or '—',format_cop(s['total_cents']),s['method_name'],s['account_name'],'Anulada' if s['cancelled_at'] else ('Por recuperar' if s.get('recovery_pending_cents') else 'Saldada por devolución' if s.get('settled_by_return') else 'Recibido parcialmente' if s.get('partial') else 'Recibido' if s['received'] else 'Pendiente')]):self.table.setItem(i,j,QTableWidgetItem(value))
+                for j,value in enumerate([s['sold_on'],s['customer_name'] or '—',s['invoice_ref'] or '—',format_cop(s['total_cents']),s['method_name'],s['account_name'],sale_state(s)]):self.table.setItem(i,j,QTableWidgetItem(value))
                 self.table.removeCellWidget(i,3)
                 self.table.setRowHeight(i,66)
                 if s.get('partial'):
@@ -383,11 +505,17 @@ class SalesPage(QWidget):
                 if names:
                     self.table.item(i,1).setText((s['customer_name'] or '—')+'\n'+names[0]+(f' +{len(names)-1}' if len(names)>1 else ''))
                     self.table.item(i,1).setToolTip('\n'.join(names))
+                if s.get('internal_note'):
+                    customer = self.table.item(i, 1)
+                    customer.setText('✎ ' + customer.text())
+                    customer.setToolTip(note_tip(s['internal_note']) + '<br>' + escape(customer.toolTip()))
                 action=QPushButton('Recuperar dinero' if s.get('recovery_pending_cents') else 'Confirmar cobro' if not s['received'] and not s['cancelled_at'] and not s.get('settled_by_return') else 'Ver detalle')
                 action.setStyleSheet('font-size: 12px; padding: 7px 10px;')
                 action.setSizePolicy(QSizePolicy.Minimum,QSizePolicy.Fixed)
                 action.setCursor(Qt.PointingHandCursor)
                 action.setToolTip(action.text())
+                if self.column_fields and action.text() == 'Confirmar cobro':
+                    action.setText('Cobrar')
                 if s['pending_cents']>0 and not s['cancelled_at']:action.setObjectName('primary')
                 action.clicked.connect(lambda checked=False,key=s['id'],collect=s['pending_cents']>0 and not s['cancelled_at']:self.open_sale_detail(key,collect))
                 actions=with_attachment(action,self.sales.connection,'sale',s['id'])
@@ -396,9 +524,9 @@ class SalesPage(QWidget):
                 self.table.setCellWidget(i,7,actions)
                 actions.ensurePolished()
                 # Qt removes the cell's horizontal padding from the widget area.
-                self.table.setColumnWidth(7,max(self.table.columnWidth(7),actions.sizeHint().width()+24))
+                self.table.setColumnWidth(7,max(self.table.columnWidth(7),actions.sizeHint().width()+(8 if self.column_fields else 24)))
                 status_item=self.table.item(i,6)
-                self.table.setColumnWidth(6,max(self.table.columnWidth(6),self.table.fontMetrics().horizontalAdvance(status_item.text())+36))
+                self.table.setColumnWidth(6,max(self.table.columnWidth(6),self.table.fontMetrics().horizontalAdvance(status_item.text())+(24 if self.column_fields else 36)))
                 status_item.setForeground(QColor('#758198' if s['cancelled_at'] else '#137844' if s['received'] and not s['pending_cents'] else '#975d00'))
                 badge=note(status_item.text());badge.setAlignment(Qt.AlignCenter);badge.setWordWrap(False)
                 badge.setStyleSheet('font-size: 12px; border-radius: 10px; padding: 4px 6px; color: '+('#758198' if s['cancelled_at'] else '#137844' if s['received'] and not s['pending_cents'] else '#975d00')+'; background: '+('#edf0f6' if s['cancelled_at'] else '#ddf5e8' if s['received'] and not s['pending_cents'] else '#fff0cd')+';')
@@ -406,6 +534,11 @@ class SalesPage(QWidget):
                 holder.setAttribute(Qt.WA_TransparentForMouseEvents);self.table.setCellWidget(i,6,holder)
                 # Include the action cell so the warning spans the whole row.
                 self.table.setItem(i,7,QTableWidgetItem(''))
+                for col, field in enumerate(self.column_fields, 8):
+                    text = s['custom_values'].get(field.key, '')
+                    item = QTableWidgetItem(text or '—')
+                    item.setToolTip((text + '\n' if text else '') + 'Doble clic para abrir ' + field.name)
+                    self.table.setItem(i, col, item)
                 if s['pending_cents']>0 and not s['cancelled_at']:
                     today = date.today()
                     overdue = matches_aging(s, 'overdue', today)
@@ -432,14 +565,19 @@ class SalesPage(QWidget):
         self.export_status.hide()
         self.refresh_sales()
         if self.error.text():return
+        query = self.search.text()
+        if query and any(query.casefold() in row.get('internal_note', '').casefold() for row in self.rows):
+            query = 'Filtro interno'
         filters=[('Fecha de venta',self.date_button.text()),('Estado de cobro',self.state.currentText()),
                  ('Cuenta',self.account.currentText()),('Ventas incluidas',self.validity.currentText()),
-                 ('IVA',self.vat_filter.currentText()),('Retención',self.withholding.currentText()),('Búsqueda',self.search.text() or 'Sin búsqueda'),
+                 ('IVA',self.vat_filter.currentText()),('Retención',self.withholding.currentText()),('Búsqueda',query or 'Sin búsqueda'),
                  ('Total mínimo · COP',self.min_total.text() or 'Sin mínimo'),
                  ('Total máximo · COP',self.max_total.text() or 'Sin máximo')]
         if self.aging.currentData():
             filters.append(('Cartera', self.aging.currentText()))
-        html=build_sales_report(self.rows,filters)
+        if self.scope.currentData():
+            filters.append(('Campo', self.scope.currentText()))
+        html=build_sales_report(self.rows,filters,fields=self.sales.fields.list())
         path,_=QFileDialog.getSaveFileName(self,'Exportar ventas a PDF',
             f'Nimbo-ventas-{date.today()}.pdf','Documento PDF (*.pdf)')
         if not path:return
@@ -471,6 +609,8 @@ class SalesPage(QWidget):
             if item.widget():item.widget().deleteLater()
         self.chip_buttons=[]
         selections=[]
+        if self.scope.currentData():
+            selections.append((self.scope.currentText()[:25], lambda: self.scope.setCurrentIndex(0)))
         for combo in (self.validity,self.aging,self.withholding,self.vat_filter,self.state,self.account):
             if combo.currentData() is not None:
                 selections.append((combo.currentText(),lambda checked=False,c=combo:c.setCurrentIndex(c.findData(None))))
@@ -489,17 +629,55 @@ class SalesPage(QWidget):
         self.refresh_sales()
         self.sales_changed.emit()
 
-    def open_quick(self,entry_id=None):
-        if self.dialog and self.dialog.isVisible():self.dialog.raise_();return
-        self.dialog=QuickEntryDialog(self.sales.connection,'sales',self.window(),self.preferences,entry_id)
-        self.dialog.saved.connect(self.changed);self.dialog.show()
+    def refresh_sheet(self, entering=False):
+        from .sales_sheet import SalesSheet
+        old = self.registered
+        config = self.sales.fields.list()
+        if old is None or config != self.sheet_fields:
+            sheet = SalesSheet(self)
+            if old is not None:
+                sheet.restore_view(old)
+                self.sheet_layout.removeWidget(old)
+                old.hide()
+                old.deleteLater()
+            self.sheet_fields = config
+            self.registered = sheet
+            self.sheet_layout.addWidget(sheet)
+            sheet.show()
+        self.registered.refresh_registered()
+        if entering:
+            self.registered.table.setFocus()
 
-    def open_new_sale(self):
-        if self.dialog and self.dialog.isVisible():self.dialog.raise_();return
-        try:
-            self.dialog=SaleDialog(self.catalog,self.settings,self.sales,self.window(),preferences=self.preferences);self.dialog.saved.connect(self.changed);self.dialog.show()
-        except StorageError as e:
-            self.error.setText(str(e));self.error.show();self.opening_failed.emit(str(e))
+    def open_quick(self, entry_id=None):
+        self.open_sheet(entry_id=entry_id)
+
+    def open_sheet(self, *, sale_id=None, entry_id=None):
+        if not self.preferences.sale_mode_enabled('sheet'):
+            if sale_id is not None:
+                self.open_sale_detail(sale_id)
+            elif entry_id is not None:
+                self.error.setText('Para completar esta fila, activa la tabla en Configuración → Ventas → Registro.')
+                self.error.show()
+            return
+        if self.dialog and self.dialog.isVisible():
+            self.dialog.raise_()
+            return
+        self.tabs.setCurrentIndex(self.registered_tab)
+        sheet = self.registered
+        if entry_id is not None:
+            sheet.focus_entry(entry_id)
+        elif sale_id is not None:
+            sheet.target = sale_id
+            sheet.clear_filters()
+            sheet.target = None
+            sheet.grid.setFocus()
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(0, sheet, sheet.reveal)
+        else:
+            if not sheet.records or sheet.records[0] or sheet.row_changed(0):
+                sheet.insert_blank()
+            sheet.table.setCurrentCell(0, 1)
+            sheet.table.setFocus()
 
     def open_detail(self,*args):
         if self.dialog and self.dialog.isVisible():self.dialog.raise_();return
@@ -507,22 +685,8 @@ class SalesPage(QWidget):
         if not 0<=row<len(self.rows):return
         self.open_sale_detail(self.rows[row]['id'])
 
-    def open_sale_detail(self,key,collect=False):
-        if self.dialog and self.dialog.isVisible():self.dialog.raise_();return
-        try:
-            if collect and self.sales.get(key)['recovery_pending_cents']:
-                from .customer_returns import ReturnsDialog
-                from ..customer_returns import CustomerReturnsRepository
-                self.dialog=ReturnsDialog(CustomerReturnsRepository(self.sales.connection),self.window(),sale_id=key)
-                self.dialog.changed.connect(self.changed);self.dialog.show();return
-            if collect:
-                from .receipt_dialog import ReceiptDialog
-                self.dialog=ReceiptDialog(key,self.settings,self.sales,self.window(),preferences=self.preferences)
-            else:self.dialog=SaleDetailDialog(key,self.settings,self.sales,self.window(),preferences=self.preferences)
-            self.dialog.saved.connect(self.changed);self.dialog.show()
-        except StorageError as e:self.error.setText(str(e));self.error.show();self.opening_failed.emit(str(e))
-
     def show_period(self,start=None,end=None):
+        self.scope.setCurrentIndex(0)
         controls=(self.aging,self.month,self.use_dates,self.start,self.end,self.search,self.account,self.state,self.validity,self.withholding,self.vat_filter,self.min_total,self.max_total)
         for control in controls:control.blockSignals(True)
         self.month.setCurrentIndex(0);self.use_dates.setChecked(start is not None)
@@ -533,6 +697,7 @@ class SalesPage(QWidget):
         self._custom_dates(start is not None);self.tabs.setCurrentIndex(1);self.refresh_accounts();self.refresh_sales()
 
     def show_pending(self, aging=None):
+        self.scope.setCurrentIndex(0)
         self.aging.setCurrentIndex(self.aging.findData(aging))
         self.tabs.setCurrentIndex(1)
         self._clear_amounts()

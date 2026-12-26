@@ -1,3 +1,4 @@
+from menu_helpers import menu_actions
 from datetime import date
 from PySide6.QtCore import QPoint,Qt
 from mi_negocio.settings_repository import SettingsRepository
@@ -23,18 +24,39 @@ def test_context_menu_targets_row_and_obeys_permissions(qtbot,ctx):
     cat,p,inv,sales,sale,returns=setup(ctx,paid=False)
     page=SalesPage(cat,SettingsRepository(cat.connection),sales);qtbot.addWidget(page)
     menu=page.build_sale_menu(0)
-    actions={a.text():a for a in menu.actions()}
+    actions=menu_actions(menu)
     assert actions['Registrar abono'].isEnabled()
     assert actions['Cobrar saldo restante'].isEnabled()
-    assert 'Eliminar venta' not in actions
+    assert not actions['Eliminar venta'].isEnabled()
+    assert 'Configuración → Ventas → Permisos' in actions['Eliminar venta'].toolTip()
+    assert [a.text() for a in menu.actions() if not a.isSeparator()] == [
+        'Ver venta', 'Registrar abono', 'Cobrar saldo restante',
+        'Editar venta', 'Documentos', 'Devoluciones', 'Historial',
+        'Anular venta', 'Eliminar venta']
+    assert [a.text() for a in menu.actions() if a.menu()] == [
+        'Editar venta', 'Documentos', 'Devoluciones', 'Historial']
     assert page.build_sale_menu(-1) is None
     sales.set_permission('edit',False);sales.set_permission('cancel',False)
-    actions={a.text():a for a in page.build_sale_menu(0).actions()}
+    actions=menu_actions(page.build_sale_menu(0))
     assert not actions['Registrar abono'].isEnabled() and not actions['Anular venta'].isEnabled()
     assert actions['Ver venta'].isEnabled()
     sales.set_permission('cancel',True);sales.cancel(sale['id'])
-    actions={a.text():a for a in page.build_sale_menu(0).actions()}
+    actions=menu_actions(page.build_sale_menu(0))
     assert not actions['Registrar abono'].isEnabled() and not actions['Registrar envío'].isEnabled()
+
+
+def test_menu_disables_deletion_after_return(qtbot, ctx):
+    from test_customer_returns import put
+    cat, _, _, sales, sale, returns = setup(ctx)
+    sales.set_permission('delete', True)
+    put(returns, sale)
+    page = SalesPage(cat, SettingsRepository(cat.connection), sales)
+    qtbot.addWidget(page)
+    actions = menu_actions(page.sale_menu(sale['id']))
+    assert not actions['Anular venta'].isEnabled()
+    assert not actions['Eliminar venta'].isEnabled()
+    assert 'devoluciones' in actions['Eliminar venta'].toolTip()
+    assert actions['Ver devoluciones / reembolsos'].isEnabled()
 
 
 def test_detail_partial_never_labels_full_collection(qtbot,ctx):
@@ -45,7 +67,7 @@ def test_detail_partial_never_labels_full_collection(qtbot,ctx):
     assert '2.000,00' in dialog.receipt_status.text()
     assert not dialog.received.isChecked()
     assert dialog.add_payment_button.isEnabled()
-    assert not dialog.edit_products.isEnabled()
+    assert dialog.edit_products.isEnabled() and dialog.edit_products.text() == 'Agregar productos'
 
 
 def test_partial_amount_column_fits_balance_text(qtbot,ctx):

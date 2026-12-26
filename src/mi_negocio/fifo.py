@@ -1,4 +1,5 @@
 """Read-only FIFO valuation in integer-cent ranges, independent of stock writes."""
+from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -116,8 +117,29 @@ class FifoLedger:
                     if end>start+qty:kept.append((start+qty,end-start-qty))
                 lot.free=kept
         self.allocations[('customer-return-original',line_id),product_id]=list(tranches)
-        self.allocations[sale_id,product_id].extend(tranches)
+        self._reinsert_sale_ranges(sale_id, product_id, tranches)
         self.allocations[key]=[]
+
+    def _reinsert_sale_ranges(self, sale_id, product_id, returned):
+        # An edit can append an older lot. Restore the sale's own sequence,
+        # including split ranges, without reintroducing other active returns.
+        original = self.allocations[('sale-original', sale_id), product_id]
+        positions = defaultdict(list)
+        for index, (lot, start, _) in enumerate(original):
+            positions[id(lot)].append((start, index))
+        for ranges in positions.values():
+            ranges.sort()
+
+        def position(tranche):
+            lot, start, _ = tranche
+            ranges = positions[id(lot)]
+            index = bisect_right(ranges, (start, len(original))) - 1
+            # Legacy returns without a traceable allocation go last.
+            return (ranges[index][1] if index >= 0 else len(original), start)
+
+        active = self.allocations[sale_id, product_id]
+        active.extend(returned)
+        active.sort(key=position)
 
     def reverse(self, receipt_id, product_id, quantity):
         for lot in self.lots[product_id]:

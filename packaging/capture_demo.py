@@ -53,7 +53,7 @@ for index, name in [(0,'informe-ventas'), (3,'rentabilidad')]:
     capture(name)
 window.navigate('settings')
 goals = window.settings_page.monthly_goals
-window.settings_page.sections['General'].setCurrentWidget(goals)
+window.settings_page.navigate('Metas mensuales')
 for key, amount in [('sales', '1.600.000'), ('expenses', '600.000'), ('profit', '480.000')]:
     goals.enabled_goals[key].setChecked(True)
     goals.amounts[key].setText(amount)

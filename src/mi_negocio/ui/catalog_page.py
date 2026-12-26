@@ -1,14 +1,14 @@
 from .selection import selected_row
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QKeySequence, QShortcut
+from PySide6.QtCore import Qt, QSize
+from PySide6.QtGui import QColor, QIcon, QPixmap, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QFrame, QHeaderView, QHBoxLayout, QLabel,
     QLineEdit, QMessageBox, QPushButton, QComboBox, QFileDialog,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..repository import CatalogRepository, DuplicateCodeError, StorageError
-from .product_dialog import ProductDialog
+from ..repository import CatalogRepository, StorageError
+from .product_dialog import product_form
 from .options_dialog import OptionsDialog
 from .style import STYLE, format_cop
 
@@ -80,6 +80,7 @@ class CatalogPage(QWidget):
         classifications.addWidget(self.lists_button)
         content.addLayout(classifications)
         self.table = QTableWidget(0, 7)
+        self.table.setIconSize(QSize(40, 40))
         self.table.setHorizontalHeaderLabels(['Código', 'Nombre', 'Tipo', 'Precio recomendado · COP', 'Estado', 'Marca / proveedor', 'Subtipo'])
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(54)
@@ -209,6 +210,7 @@ class CatalogPage(QWidget):
         try:
             self._refresh_options()
             products = self.repository.list_products(self.search.text(), self.kind_filter.currentData(), self.active_filter.currentData(), self.brand_filter.currentData(), self.subtype_filter.currentData())
+            photos = self.repository.photos(p.id for p in products)
         except StorageError as error:
             self.notice.setText(str(error))
             return False
@@ -222,6 +224,10 @@ class CatalogPage(QWidget):
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setToolTip(text)
+                if column == 1 and product.id in photos:
+                    image = QPixmap()
+                    if image.loadFromData(photos[product.id]):
+                        item.setIcon(QIcon(image.scaled(self.table.iconSize(), Qt.KeepAspectRatio, Qt.SmoothTransformation)))
                 if column == 3:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if column == 4:
@@ -258,48 +264,7 @@ class CatalogPage(QWidget):
             self._open_dialog(product)
 
     def _open_dialog(self, product=None):
-        try:
-            dialog = ProductDialog(self, product, self.repository.list_options('brand'), self.repository.list_options('subtype'))
-        except StorageError as error:
-            self.notice.setText(str(error))
-            return
-        self.dialog = dialog
-
-        def check_code():
-            code = dialog.code.text()
-            if self.repository.connection is None or not dialog.isVisible() or not code or dialog.cancel_button.hasFocus():
-                return
-            try:
-                duplicate = self.repository.code_exists(code, product.id if product else None)
-            except StorageError as error:
-                dialog.general_error.setText(str(error))
-                dialog.general_error.show()
-                return
-            if duplicate:
-                errors = {key: label.text() for key, label in dialog.errors.items() if not label.isHidden()}
-                errors['code'] = 'Este código ya existe. Usa otro o edita el registro existente.'
-                dialog.show_errors(errors)
-
-        def clear_code_error():
-            from .form_validation import clear_field
-            dialog.errors['code'].clear()
-            dialog.errors['code'].hide()
-            clear_field(dialog.code)
-
-        dialog.code.editingFinished.connect(check_code)
-        dialog.code.textChanged.connect(clear_code_error)
-
-        def persist(data):
-            try:
-                saved = self.repository.update(product.id, data) if product else self.repository.create(data)
-            except DuplicateCodeError as error:
-                dialog.show_errors({'code': str(error)})
-                return
-            except StorageError as error:
-                dialog.general_error.setText(str(error))
-                dialog.general_error.show()
-                return
-            dialog.accept()
+        def on_saved(saved):
             if self.refresh_products():
                 visible = any(p.id == saved.id for p in self.products)
                 self.notice.setText('Registro guardado.' if visible else 'Registro guardado. No aparece porque no coincide con los filtros actuales.')
@@ -308,8 +273,11 @@ class CatalogPage(QWidget):
                         self.table.selectRow(row)
                         break
 
-        dialog.save_requested.connect(persist)
-        dialog.open()
+        try:
+            self.dialog = product_form(self, self.repository, on_saved, product)
+            self.dialog.open()
+        except StorageError as error:
+            self.notice.setText(str(error))
 
     def _toggle_active(self):
         product = self._selected()

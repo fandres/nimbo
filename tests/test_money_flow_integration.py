@@ -96,13 +96,13 @@ def test_cash_flow_reports_and_full_restore(tmp_path):
     document=tmp_path/'invoice.xml';document.write_text('<factura>Prueba sin datos reales</factura>')
     attachments=AttachmentsRepository(cat.connection)
     attachments.add('sale',sale['id'],document)
-    backup=tmp_path/'full-backup.zip'
-    create_backup(cat.connection,backup,{'sales/vat_enabled_default':False})
+    backup=tmp_path/'full-backup.nimbo'
+    create_backup(cat.connection,backup,{'sales/vat_enabled_default':False}, password='prueba de respaldo')
 
     # Changes after backup must disappear only from the restored test copy.
     sales.cancel(sale['id'],'Prueba de restauración')
     assert cash.summary(today,today)['available']==money('950000')
-    safety=prepare_restore(cat.connection,backup,{'sales/vat_enabled_default':True})
+    safety=prepare_restore(cat.connection,backup,{'sales/vat_enabled_default':True}, password='prueba de respaldo', safety_password='otra clave de prueba')
     assert safety.is_file()
     cat.close()
     preferences={}

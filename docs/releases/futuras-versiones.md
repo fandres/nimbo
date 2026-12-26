@@ -1,5 +1,37 @@
 # Nimbo · mejoras para futuras versiones
 
+## Seguridad y protección de los datos del negocio
+
+Solicitud del 25 de octubre de 2026, ampliada el 15 de diciembre de 2026.
+
+### Respaldos cifrados · validación para la versión estable
+
+Implementados en desarrollo los respaldos completos cifrados, la verificación independiente y la restauración compatible con ZIP anteriores. Consulta la [guía de respaldos](../guias/copias-de-seguridad.md).
+
+Antes de publicar, validar una restauración entre equipos con los paquetes finales y el almacén de contraseñas real en Linux, Windows y macOS, tanto disponible como bloqueado.
+
+### Acceso local · en desarrollo para la 1.0
+
+Se implementaron la contraseña opcional al iniciar, la recuperación mediante
+código de un solo uso y el bloqueo manual o por inactividad. En sistemas POSIX
+se restringen al propietario la carpeta de datos, SQLite, los archivos auxiliares
+y las copias de migración. En Windows se heredan los permisos del perfil.
+
+Antes de publicar, comprobar el bloqueo al suspender el equipo y al volver a
+la sesión, con varias pantallas y diálogos abiertos en cada sistema operativo.
+
+### Otras medidas de seguridad pendientes
+
+- **Documentos adjuntos.** Cifrar las copias de facturas, comprobantes, imágenes
+  y otros archivos que Nimbo guarda al adjuntarlos. Revisar también los archivos
+  temporales de las vistas previas y el tratamiento de los adjuntos existentes.
+- **Base de datos local.** Para una versión posterior a la 1.0, evaluar el cifrado
+  de SQLite, archivos auxiliares y copias de migración, con un procedimiento
+  probado de migración y recuperación de los datos existentes.
+
+Al diseñar la configuración, distinguir el bloqueo de acceso al programa del
+cifrado de los archivos. Explicar al usuario qué protege cada opción.
+
 ## Próximas mejoras para el uso diario
 
 14 de diciembre de 2026. **Orden y alcance inicial propuestos**, sin versión asignada.
@@ -149,21 +181,6 @@ del inventario; no sustituye la confirmación de existencias actuales por modelo
 Antes de implementarla, definir el alcance exacto de cada modalidad y cómo
 permitir cambiarla posteriormente conservando los datos existentes. No hay una
 modalidad predeterminada acordada todavía.
-
-## Seguridad: contraseña opcional de acceso
-
-Solicitud del usuario: 25 de octubre de 2026. **Pendiente para la etapa final
-del desarrollo; no implementar ahora.**
-
-- Permitir habilitar o deshabilitar la protección del programa con contraseña
-  desde Configuración.
-- Dejarla **desactivada de forma predeterminada**.
-- Al habilitarla, permitir crear y cambiar la contraseña y solicitarla al
-  abrir Nimbo.
-- Antes de implementarla, definir el cambio/desactivación con verificación de
-  la contraseña actual, su almacenamiento seguro y el procedimiento ante olvido.
-- Definir por separado si se protegerán también los archivos y las copias de
-  seguridad: una clave de acceso a la interfaz no cifra por sí sola esos datos.
 
 ## Costos adicionales propios de cada emprendimiento
 

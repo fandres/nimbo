@@ -10,6 +10,9 @@ from .customer_return_corrections import recovery_pending
 from .withholding import deducted
 from .vat import sale_line_amounts
 from .discounts import discount_inputs
+from .sale_trash import SaleTrash, now as trash_now
+from . import sale_editing
+from .custom_fields import CustomFields
 from .commissions import effective_fee, decode_tiers, validate_fee
 from .sales import calculate_totals, validate_sale, check_cents, SalesFilter, informative_withholding, SHIPPING_PAYMENT_KINDS
 from .receivables import matches_aging
@@ -17,7 +20,28 @@ from .storage import FieldError, StorageError, operation
 
 
 class SalesRepository:
-    def __init__(self, connection): self.connection=connection
+    def __init__(self, connection):
+        self.connection = connection
+        self.trash = SaleTrash(connection)
+        self.fields = CustomFields(connection, 'sales')
+
+    def update_note(self, sale_id, text, *, expected_sale):
+        with operation(self.connection):
+            self._require_permission('edit')
+            before = self._editable(sale_id)
+            if before != expected_sale:
+                raise StorageError('La venta cambió. Vuelve a abrirla antes de modificar la nota.')
+            self.connection.execute('UPDATE sales SET internal_note=? WHERE id=?', (text.strip(), sale_id))
+            return self._record_change(before)
+
+    def update_fields(self, sale_id, values, *, expected_sale):
+        with operation(self.connection):
+            self._require_permission('edit')
+            before = self._editable(sale_id)
+            if before != expected_sale:
+                raise StorageError('La venta cambió. Vuelve a abrirla para revisar sus datos.')
+            self.fields.write(sale_id, values, previous=before['custom_values'])
+            return self._record_change(before)
 
     def permissions(self):
         return {r['action']:bool(r['enabled']) for r in self.connection.execute('SELECT * FROM sale_permissions')}
@@ -40,53 +64,120 @@ class SalesRepository:
             self._require_permission('delete')
             sale=self._get(sale_id)
             guard_returns(self.connection,sale_id)
-            from .inventory_repository import cancel_sale
-            if not sale['cancelled_at']:cancel_sale(self.connection,sale_id)
-            # Keep the sequence beyond deleted IDs: inventory and document paths use them.
-            self.connection.execute('UPDATE sale_id_sequence SET last_id=MAX(last_id,?) WHERE id=1',(sale_id,))
-            for table in ('sale_payments','sale_payment_terms','sale_collection_amounts','sale_return_policies','receipts','shipping_payments','sale_lines','sale_revisions'):
-                self.connection.execute(f'DELETE FROM {table} WHERE sale_id=?',(sale_id,))
-            self.connection.execute("DELETE FROM attachments WHERE owner_kind='sale' AND owner_id=?",(sale_id,))
-            self.connection.execute('DELETE FROM sales WHERE id=?',(sale_id,))
+            self.trash._store(sale)
 
-    def _replace_lines(self, sale, lines, discount):
-        guard_returns(self.connection,sale['id'])
-        if sale['receipt'] or sale['payments']:raise StorageError('La venta tiene cobros registrados; corrígelos antes de cambiar los productos.')
-        self._require_permission('edit')
+    def edit_policy(self):
+        return dict(self.connection.execute('SELECT mode,days,allow_paid FROM sale_edit_policy WHERE id=1').fetchone())
+
+    def set_edit_policy(self, mode, days, allow_paid):
+        if mode not in ('end_day', 'hours24', 'days') or type(days) is not int or not 1 <= days <= 365:
+            raise StorageError('Elige un plazo de edición válido, de 1 a 365 días.')
+        with operation(self.connection):
+            self.connection.execute('UPDATE sale_edit_policy SET mode=?,days=?,allow_paid=? WHERE id=1',
+                                    (mode, days, int(bool(allow_paid))))
+
+    def edit_deadline_text(self, sale):
+        end = sale_editing.deadline(sale, self.edit_policy()).astimezone()
+        return f"La edición de productos se cierra el {end:%d/%m/%Y} a las {end:%H:%M}."
+
+    def product_edit_block(self, sale, *, correction=False):
+        has_returns = self.connection.execute(
+            'SELECT 1 FROM customer_returns WHERE sale_id=?', (sale['id'],)).fetchone()
+        return sale_editing.product_block(sale, self.edit_policy(), self.permissions()['edit'], has_returns, correction=correction)
+
+    def sales_with_returns(self):
+        with operation(self.connection):
+            return {r[0] for r in self.connection.execute('SELECT DISTINCT sale_id FROM customer_returns')}
+
+    def _require_product_edit(self, sale, expected_sale=None):
+        if expected_sale is not None and sale != expected_sale:
+            raise StorageError('La venta cambió. Vuelve a abrirla para revisar los datos.')
+        reason = self.product_edit_block(sale)
+        if reason:
+            raise StorageError(reason)
+
+    def _record_change(self, before):
+        after = self._get(before['id'])
+        if before != after:
+            self.connection.execute('INSERT INTO sale_revisions(sale_id,created_at,before_json,after_json) VALUES(?,?,?,?)',
+                (before['id'], datetime.now(timezone.utc).isoformat(), json.dumps(before, ensure_ascii=False),
+                 json.dumps(after, ensure_ascii=False)))
+        return after
+
+    def close_products(self, sale_id, *, expected_sale):
+        with operation(self.connection):
+            sale = self._editable(sale_id)
+            self._require_product_edit(sale, expected_sale)
+            self.connection.execute('UPDATE sales SET products_closed_at=? WHERE id=?',
+                                    (sale_editing.now().isoformat(), sale_id))
+            return self._record_change(sale)
+
+    def add_products(self, sale_id, additions, *, expected_sale):
+        with operation(self.connection):
+            sale = self._editable(sale_id)
+            self._require_product_edit(sale, expected_sale)
+            additions = tuple(additions)
+            if not additions:
+                raise StorageError('Selecciona al menos un producto o servicio.')
+            self._replace_lines(sale, additions, None, append=True)
+            self._validate_withholding(self._get(sale_id), sale['has_withholding'])
+            return self._record_change(sale)
+
+    def _extend_retention(self, sale, total):
+        extra = deducted(dict(sale, total_cents=total)) - deducted(sale)
+        self.connection.execute('UPDATE sale_payment_terms SET withholding_cents=withholding_cents+? WHERE sale_id=?',
+                                (extra, sale['id']))
+
+    def _replace_lines(self, sale, lines, discount, *, append=False):
+        if append:
+            lines = sale_editing.extended_lines(sale, lines)
+        elif sale['receipt'] or sale['payments']:
+            raise StorageError('La venta tiene cobros registrados. Solo puedes agregar productos.')
         if discount is None:
             discount = discount_inputs(sale)
-        totals=calculate_totals(lines,sale['shipping_charged_cents'],sale['shipping_cost_cents'],
-            Decimal(sale['rate_percent']),sale['fixed_cents'],vat_enabled=bool(sale['vat_enabled']),
-            vat_rate=Decimal(sale['vat_rate']),vat_included=bool(sale['vat_included']), **discount)
+        totals = sale_editing.edited_totals(sale, lines, discount)
+        keep = len(sale['lines']) if append else 0
         old={l['product_id']:l for l in sale['lines']}
         products={}
-        for line in lines:
+        for line in lines[keep:]:
             p=self.connection.execute('SELECT * FROM products WHERE id=?',(line.product_id,)).fetchone()
-            if not p or (not p['active'] and line.product_id not in old):
+            if not p or (not p['active'] and (append or line.product_id not in old)):
                 raise StorageError('Selecciona un producto activo del catálogo.')
             products[line.product_id]=p
         from .inventory_repository import move
         tracked=sale['stock_tracked']
         if tracked:
             delta=defaultdict(int)
-            consumed=self.connection.execute('SELECT product_id,SUM(delta) AS delta FROM inventory_movements WHERE operation_key=? OR operation_key LIKE ? GROUP BY product_id',
-                (f"sale:{sale['id']}",f"sale-edit:{sale['id']}:%")).fetchall()
-            for movement in consumed:delta[movement['product_id']]-=movement['delta']
-            for line in lines:
+            if not append:
+                consumed=self.connection.execute('SELECT product_id,SUM(delta) AS delta FROM inventory_movements WHERE operation_key=? OR operation_key LIKE ? GROUP BY product_id',
+                    (f"sale:{sale['id']}",f"sale-edit:{sale['id']}:%")).fetchall()
+                for movement in consumed:delta[movement['product_id']]-=movement['delta']
+            for line in lines[keep:]:
                 if products[line.product_id]['kind']=='product':delta[line.product_id]-=line.quantity
             operation_key=f"sale-edit:{sale['id']}:{uuid4().hex}"
+            reason = 'Productos agregados a venta' if append else 'Corrección de venta'
             for product_id,change in delta.items():
-                if change:move(self.connection,product_id,change,operation_key,'sale',f"Corrección de venta #{sale['id']}")
-        self.connection.execute('DELETE FROM sale_lines WHERE sale_id=?',(sale['id'],))
+                if change:move(self.connection,product_id,change,operation_key,'sale',f"{reason} #{sale['id']}")
+        if not append:
+            self.connection.execute('DELETE FROM sale_lines WHERE sale_id=?',(sale['id'],))
         amounts = sale_line_amounts(lines, bool(sale['vat_enabled']), Decimal(sale['vat_rate']),
                                     bool(sale['vat_included']), discount_cents=totals.discount_cents)
-        for line,total in zip(lines, amounts):
-            p=old.get(line.product_id,products[line.product_id])
+        for index, (line, total) in enumerate(zip(lines, amounts)):
+            if index < keep:
+                # El prorrateo del descuento puede cambiar al ampliar la venta.
+                self.connection.execute('UPDATE sale_lines SET line_total_cents=? WHERE id=?',
+                                        (total, sale['lines'][index]['id']))
+                continue
+            p=products[line.product_id] if append else old.get(line.product_id,products[line.product_id])
             self.connection.execute('INSERT INTO sale_lines(sale_id,product_id,code,name,quantity,unit_price_cents,line_total_cents) VALUES(?,?,?,?,?,?,?)',
                 (sale['id'],line.product_id,p['code'],p['name'],line.quantity,line.unit_price_cents,total))
+        commission = totals.commission_cents
+        if sale['payments'] or sale['receipt']:
+            commission = sale['commission_cents']
+            self._extend_retention(sale, totals.total_cents)
         self.connection.execute('''UPDATE sales SET subtotal_cents=?,total_cents=?,commission_cents=?,
             base_cents=?,vat_cents=?,discount_bps=?,discount_cents=? WHERE id=?''',
-            (totals.subtotal_cents,totals.total_cents,totals.commission_cents,totals.base_cents,
+            (totals.subtotal_cents,totals.total_cents,commission,totals.base_cents,
              totals.vat_cents,discount.get('discount_bps', 0),totals.discount_cents,sale['id']))
 
     def _account(self, key, allow_card=False):
@@ -109,6 +200,7 @@ class SalesRepository:
         row=self.connection.execute('SELECT s.*, a.name AS account_name FROM sales s JOIN accounts a ON a.id=s.destination_account_id WHERE s.id=?',(key,)).fetchone()
         if row is None: raise StorageError('La venta no existe.')
         result=dict(row)
+        result['custom_values'] = self.fields.values([key]).get(key, {})
         result['lines']=[dict(r) for r in self.connection.execute('SELECT * FROM sale_lines WHERE sale_id=? ORDER BY id',(key,))]
         for name,table in [('receipt','receipts'),('shipping_payment','shipping_payments')]:
             r=self.connection.execute(f'SELECT p.*,a.name AS account_name FROM {table} p LEFT JOIN accounts a ON a.id=p.account_id WHERE sale_id=?',(key,)).fetchone()
@@ -156,11 +248,16 @@ class SalesRepository:
     def get(self, sale_id):
         with operation(self.connection): return self._get(sale_id)
 
-    def create(self,draft,*,request_id,expected_method,receipt=None,shipping_payment=None,contact_id=None,initial_payment_cents=None):
+    def create(self,draft,*,request_id,expected_method,receipt=None,shipping_payment=None,contact_id=None,initial_payment_cents=None,custom_values=None,internal_note=''):
         validate_sale(draft)
         if initial_payment_cents is not None and receipt is None:raise StorageError('El abono inicial necesita fecha, cuenta y datos del cobro.')
         if not request_id: raise StorageError('Falta el identificador de guardado.')
         request = asdict(draft)
+        internal_note = internal_note.strip()
+        if internal_note:
+            request['internal_note'] = internal_note
+        if custom_values:
+            request['custom_values'] = custom_values
         if not draft.discount_bps and not draft.discount_fixed_cents:
             request.pop('discount_bps')
             request.pop('discount_fixed_cents')
@@ -169,6 +266,8 @@ class SalesRepository:
         payload=json.dumps([request,asdict(expected_method),asdict(receipt) if receipt else None,asdict(shipping_payment) if shipping_payment else None],default=str,sort_keys=True)
         if initial_payment_cents is not None:payload=json.dumps([json.loads(payload),{'initial_payment_cents':initial_payment_cents}],sort_keys=True)
         with operation(self.connection):
+            if self.connection.execute('SELECT 1 FROM sale_trash WHERE request_id=? AND expires_at>?', (request_id, trash_now())).fetchone():
+                raise StorageError('Esta venta está en la papelera. Restáurala desde Ventas.')
             existing=self.connection.execute('SELECT id,request_payload FROM sales WHERE request_id=?',(request_id,)).fetchone()
             if existing:
                 if existing['request_payload']!=payload: raise StorageError('La solicitud ya fue guardada con otros datos. Abre una nueva venta.')
@@ -198,7 +297,9 @@ class SalesRepository:
                 (int(draft.vat_enabled),str(draft.vat_rate),int(draft.vat_included),totals.base_cents,
                  totals.vat_cents,draft.discount_bps,totals.discount_cents,key))
             snapshot_policy(self.connection,key)
-            self.connection.execute('UPDATE sales SET withholding_deducted=1 WHERE id=?',(key,))
+            self.fields.write(key, custom_values or {}, creating=True)
+            self.connection.execute('UPDATE sales SET withholding_deducted=1,registered_at=?,internal_note=? WHERE id=?',
+                                    (sale_editing.now().isoformat(), internal_note, key))
             self.connection.execute('UPDATE sales SET customer_alias=?,customer_phone=? WHERE id=?',(draft.customer_alias.strip(),draft.customer_phone.strip(),key))
             carrier_name = ''
             if draft.carrier_id is not None:
@@ -390,6 +491,7 @@ class SalesRepository:
             guard_returns(self.connection,sale_id)
             if expected_sale is not None and before!=expected_sale:raise StorageError('La venta cambió. Cierra y vuelve a abrir para actualizar los datos.')
             if lines is not None:
+                self._require_product_edit(sale)
                 self._replace_lines(sale,lines,discount)
                 sale=self._get(sale_id)
             if payment_method is not None:
@@ -415,11 +517,7 @@ class SalesRepository:
                 if value is not None:self.connection.execute(f'UPDATE sales SET {field}=? WHERE id=?',(value.strip(),sale_id))
             if customer_email is not None:
                 self.connection.execute('UPDATE sales SET customer_email=? WHERE id=?',(customer_email.strip(),sale_id))
-            after=self._get(sale_id)
-            if before!=after:
-                self.connection.execute('INSERT INTO sale_revisions(sale_id,created_at,before_json,after_json) VALUES(?,?,?,?)',
-                    (sale_id,datetime.now(timezone.utc).isoformat(),json.dumps(before,ensure_ascii=False),json.dumps(after,ensure_ascii=False)))
-            return after
+            return self._record_change(before)
 
     def update_invoice(self,sale_id,reference,has_withholding=None):
         with operation(self.connection):
@@ -454,12 +552,8 @@ class SalesRepository:
             # Existing deductions remain immutable. The additional retention, when applicable,
             # is collected from subsequent payments under the same sale retention policy.
             if charged_cents:
-                extra=deducted(dict(sale,total_cents=total))-deducted(sale)
-                self.connection.execute('UPDATE sale_payment_terms SET withholding_cents=withholding_cents+? WHERE sale_id=?',(extra,sale_id))
-            after=self._get(sale_id)
-            self.connection.execute('INSERT INTO sale_revisions(sale_id,created_at,before_json,after_json) VALUES(?,?,?,?)',
-                (sale_id,datetime.now(timezone.utc).isoformat(),json.dumps(sale,ensure_ascii=False),json.dumps(after,ensure_ascii=False)))
-            return after
+                self._extend_retention(sale, total)
+            return self._record_change(sale)
 
     def update_tracking(self, sale_id, tracking_number):
         with operation(self.connection):
@@ -483,15 +577,24 @@ class SalesRepository:
         if filters.has_withholding is not None:
             clauses.append('s.has_withholding=?');args.append(int(filters.has_withholding))
         # Collection state is filtered after including recovery obligations.
-        if filters.query:
-            clauses.append('(instr(casefold(s.invoice_ref),?)>0 OR instr(casefold(s.customer_name),?)>0 OR instr(casefold(s.customer_alias),?)>0 OR instr(casefold(s.customer_phone),?)>0 OR EXISTS(SELECT 1 FROM sale_lines l WHERE l.sale_id=s.id AND (instr(casefold(l.code),?)>0 OR instr(casefold(l.name),?)>0)))')
-            args.extend([filters.query.casefold()]*6)
+        if filters.query or filters.custom_key:
+            search = []
+            if not filters.custom_key:
+                search.append('(instr(casefold(s.invoice_ref),?)>0 OR instr(casefold(s.customer_name),?)>0 OR instr(casefold(s.customer_alias),?)>0 OR instr(casefold(s.customer_phone),?)>0 OR instr(casefold(s.internal_note),?)>0 OR EXISTS(SELECT 1 FROM sale_lines l WHERE l.sale_id=s.id AND (instr(casefold(l.code),?)>0 OR instr(casefold(l.name),?)>0)))')
+                args.extend([filters.query.casefold()]*7)
+            search.append("""EXISTS(SELECT 1 FROM sale_field_values v JOIN custom_fields f ON v.field_id=f.id
+                WHERE v.owner_id=s.id AND f.active AND f.searchable AND (? IS NULL OR 'custom_'||f.id=?)
+                AND instr(casefold(v.value),?)>0)""")
+            args.extend([filters.custom_key, filters.custom_key, filters.query.casefold()])
+            clauses.append('('+' OR '.join(search)+')')
         with operation(self.connection):
             rows=self.connection.execute('SELECT s.*, a.name AS account_name, r.sale_id IS NOT NULL AS received, COALESCE(r.commission_cents,s.commission_cents) AS actual_commission_cents FROM sales s LEFT JOIN receipts r ON r.sale_id=s.id JOIN accounts a ON a.id=COALESCE(r.account_id,s.destination_account_id)'+(' WHERE '+' AND '.join(clauses) if clauses else '')+' ORDER BY s.sold_on DESC,s.id DESC',args).fetchall()
+            custom = self.fields.values([row['id'] for row in rows])
         result=[]
         today = date.today()
         for r in rows:
             item=dict(r,withholding_cents=informative_withholding(r['total_cents']) if r['has_withholding'] else 0)
+            item['custom_values'] = custom.get(r['id'], {})
             from .sale_payments import financials
             item.update(financials(self.connection,item))
             terms=self.connection.execute('SELECT commission_cents FROM sale_payment_terms WHERE sale_id=?',(r['id'],)).fetchone()

@@ -49,7 +49,8 @@ class BackupPreferences:
         self.settings.setValue('backup/error',str(message));self.sync()
 
     def status(self):
-        last=self.settings.value('backup/last_success','Sin respaldos completos registrados',type=str)
+        last=self.settings.value('backup/last_success','',type=str)
         path=self.settings.value('backup/last_path','',type=str)
         error=self.settings.value('backup/error','',type=str)
-        return 'Último respaldo correcto: '+last+('\n'+path if path else '')+('\nÚltimo error: '+error if error else '')
+        summary = 'Último respaldo correcto: '+last if last else 'Sin respaldos completos registrados'
+        return summary+('\n'+path if path else '')+('\nÚltimo error: '+error if error else '')

@@ -1,4 +1,4 @@
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton
 from mi_negocio.repository import CatalogRepository
 from mi_negocio.catalog import ProductInput,validate_product
 from mi_negocio.inventory_repository import InventoryRepository
@@ -36,6 +36,89 @@ def test_settings_gate_adjustment_confirmation(qtbot,tmp_path,monkeypatch):
     monkeypatch.setattr(QMessageBox,'question',lambda *a,**kw:QMessageBox.Yes)
     dialog.persist();assert inv.rows()[0]['available']==2
     page.close();cat.close()
+
+
+def test_manual_warning_follows_saved_permission(qtbot, tmp_path):
+    cat, product, inv = context(tmp_path)
+    try:
+        settings = InventorySettings(inv)
+        qtbot.addWidget(settings)
+        settings.show()
+        assert not settings.enabled.isChecked()
+        settings.enabled.click()
+        assert any(label.isVisible() and 'costo de compra' in label.text()
+                   for label in settings.findChildren(QLabel))
+        cat.close()
+        cat = CatalogRepository(tmp_path / 'db')
+        reopened = InventorySettings(InventoryRepository(cat.connection))
+        qtbot.addWidget(reopened)
+        reopened.show()
+        assert reopened.enabled.isChecked() and reopened.warning.isVisible()
+        reopened.enabled.click()
+        assert not reopened.warning.isVisible()
+        assert not InventoryRepository(cat.connection).state()['adjustments_enabled']
+    finally:
+        cat.close()
+
+
+def test_inventory_link_opens_settings_and_keeps_the_selected_product(qtbot, tmp_path):
+    from mi_negocio.ui.main_window import MainWindow
+    from mi_negocio.ui.preferences import DisplayPreferences
+    from PySide6.QtCore import QSettings
+
+    cat, product, inv = context(tmp_path)
+    try:
+        other = cat.create(validate_product(ProductInput('002', 'Cable', 'product', '100')))
+        inv.initialize('physical', {product.id: 4, other.id: 0}, expected_token=inv.preview()['token'])
+        prefs = DisplayPreferences(QSettings(str(tmp_path / 'settings.ini'), QSettings.IniFormat))
+        shell = MainWindow(cat, preferences=prefs)
+        qtbot.addWidget(shell)
+        shell.show()
+        shell.navigate('inventory')
+        page = shell.inventory_page
+        page.table.selectRow(next(i for i, row in enumerate(page.rows) if row['id'] == product.id))
+        assert not page.adjust_button.isEnabled()
+        links = [b for b in page.findChildren(QPushButton) if b.isVisible() and 'Ajustes manuales' in b.text()]
+        assert links
+        links[0].click()
+        settings = shell.settings_page
+        assert settings.inventory_settings.enabled.isVisible()
+        assert not settings.inventory_settings.enabled.isChecked()
+        settings.inventory_settings.enabled.click()
+        settings.open_stock.click()
+        assert page.isVisible() and page.selected()['id'] == product.id
+        assert page.adjust_button.isEnabled()
+        assert 'Habilita' not in page.adjust_button.toolTip()
+        page.adjust_button.click()
+        assert page.adjust_dialog.row['id'] == product.id
+        page.adjust_dialog.reject()
+        page.adjust_settings.click()
+        settings.inventory_settings.enabled.click()
+        settings.open_stock.click()
+        assert not page.adjust_button.isEnabled()
+        assert page.outflow_button.isEnabled()
+    finally:
+        cat.close()
+
+def test_compact_inventory_shows_adjust_action_and_product(qtbot, tmp_path):
+    cat, product, inv = context(tmp_path)
+    try:
+        inv.initialize('physical', {product.id: 3}, expected_token=inv.preview()['token'])
+        page = InventoryPage(inv)
+        qtbot.addWidget(page)
+        from mi_negocio.ui.style import STYLE
+        page.setStyleSheet(STYLE)
+        page.resize(670, 560)
+        page.show()
+        page.table.selectRow(0)
+        qtbot.waitExposed(page)
+        assert page.width() == 670
+        assert page.adjust_button.width() >= page.adjust_button.minimumSizeHint().width()
+        assert not page.table.horizontalScrollBar().isVisible()
+        assert page.table.columnWidth(1) >= page.table.fontMetrics().horizontalAdvance('Impresora') + 10
+    finally:
+        cat.close()
+
 
 def test_sale_limit_repeated_lines_and_service(qtbot,tmp_path):
     cat,p,inv=context(tmp_path);s=cat.create(validate_product(ProductInput('S','Servicio','service','50')))

@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QWidget,QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QPushButton,
     QSpinBox,QDoubleSpinBox,QTableWidget,QTableWidgetItem,QHeaderView,QComboBox,QPlainTextEdit,
     QMessageBox,QFileDialog)
-from ..customer_returns import CustomerReturnsRepository
+from ..customer_returns import CustomerReturnsRepository, PendingRecoveryError
 from ..settings_repository import SettingsRepository
 from ..storage import StorageError
 from .sales_widgets import note,date_edit,account_combo
@@ -19,14 +19,27 @@ class ReturnSettings(QWidget):
     changed=Signal()
     def __init__(self,connection,parent=None):
         super().__init__(parent);self.repo=CustomerReturnsRepository(connection)
-        root=QVBoxLayout(self);root.setContentsMargins(0,8,0,8)
+        root=QVBoxLayout(self);root.setContentsMargins(0,0,0,0)
         root.addWidget(note('Devoluciones de clientes','cardTitle'))
-        form=QFormLayout();self.days=NumericSpinBox();self.days.setRange(1,3650);self.days.setSuffix(' días desde la venta')
+        form=QHBoxLayout();self.days=NumericSpinBox();self.days.setRange(1,3650);self.days.setSuffix(' días desde la venta')
         self.percent=QDoubleSpinBox();self.percent.setRange(0,100);self.percent.setDecimals(2);self.percent.setSuffix(' %')
         policy=self.repo.policy();self.days.setValue(policy['days']);self.percent.setValue(float(policy['percent']))
-        form.addRow('Plazo para aceptar',self.days);form.addRow('Porcentaje a devolver',self.percent);root.addLayout(form)
-        root.addWidget(note('Se guarda en cada venta nueva. Cambiar estos valores no modifica condiciones anteriores. No incluye envío, comisiones ni ajustes de retención; no emite notas crédito fiscales.'))
-        self.error=note('');root.addWidget(self.error);save=QPushButton('Guardar política de devoluciones');root.addWidget(save);save.clicked.connect(self.persist)
+        for label, field in (('Plazo para aceptar', self.days), ('Porcentaje a devolver', self.percent)):
+            column = QVBoxLayout()
+            field.setAccessibleName(label)
+            column.addWidget(note(label))
+            column.addWidget(field)
+            form.addLayout(column, 1)
+        root.addLayout(form)
+        root.addWidget(note('Solo se aplica a las ventas nuevas. No incluye envío, comisiones ni ajustes de retención. No emite notas crédito fiscales.'))
+        footer = QHBoxLayout()
+        self.error = note('')
+        footer.addWidget(self.error, 1)
+        save = QPushButton('Guardar política de devoluciones')
+        save.setObjectName('primary')
+        footer.addWidget(save)
+        root.addLayout(footer)
+        save.clicked.connect(self.persist)
     def persist(self):
         try:
             self.repo.set_policy(self.days.value(),f'{self.percent.value():.2f}')
@@ -36,6 +49,7 @@ class ReturnSettings(QWidget):
 
 class ReturnDialog(QDialog):
     saved=Signal(int)
+    recovery_changed=Signal()
     def __init__(self,repo,sale_id,parent=None):
         super().__init__(parent);self.repo=repo;self.sale_id=sale_id;self.snapshot=repo.preview(sale_id);self.request_id=uuid4().hex
         self.setWindowTitle(f'Devolución · Venta #{sale_id} — Nimbo');self.setStyleSheet(STYLE);self.resize(900,650)
@@ -61,20 +75,43 @@ class ReturnDialog(QDialog):
         root.addWidget(self.table,1)
         self.reason=QPlainTextEdit();self.reason.setPlaceholderText('Motivo de la devolución · obligatorio');self.reason.setMaximumHeight(75);root.addWidget(self.reason)
         self.summary=note('','saleSummary');root.addWidget(self.summary);self.error=note('','error');root.addWidget(self.error)
+        self.review_recovery=QPushButton('Ver dinero por recuperar')
+        self.review_recovery.clicked.connect(self.open_recovery)
+        root.addWidget(self.review_recovery)
         root.addWidget(note('Se conserva la venta original. El reembolso se confirma después con fecha y cuenta. No se devuelven automáticamente envío, comisiones ni retenciones.'))
         footer=QHBoxLayout();close=QPushButton('Cancelar');close.clicked.connect(self.reject);footer.addWidget(close)
         self.save=QPushButton('Registrar devolución');self.save.setObjectName('primary');self.save.clicked.connect(self.persist);footer.addWidget(self.save);root.addLayout(footer)
         self.reason.textChanged.connect(self.update_quote);self.returned_on.dateChanged.connect(self.update_quote);self.update_quote()
     def selections(self):return [(l['id'],q.value(),d.currentData()) for l,q,d in self.controls if q.value()>0]
+    def open_recovery(self):
+        dialog=ReturnsDialog(self.repo,self,sale_id=self.sale_id)
+        dialog.filter.setCurrentIndex(dialog.filter.findData('recovery'))
+        dialog.filter.setEnabled(False)
+        if dialog.rows:
+            dialog.table.selectRow(0)
+        dialog.changed.connect(self.recovery_changed)
+        dialog.exec()
+        try:
+            current=self.repo.preview(self.sale_id)
+            if current['lines'] != self.snapshot['lines'] or current['sale'] != self.snapshot['sale']:
+                raise StorageError('La venta cambió. Cierra y abre la devolución para revisar los datos.')
+            self.snapshot=current
+            self.update_quote()
+        except StorageError as exc:
+            self.error.setText(str(exc))
+
     def update_quote(self,*_):
         if not hasattr(self,'save'):return
+        self.review_recovery.hide()
         self.save.setEnabled(False);self.error.setText('')
         try:
             quote=self.repo.quote(self.sale_id,self.selections(),self.returned_on.date().toPython())
-            discount=min(quote['credit_cents'],quote['preview']['collection_state']['collection_pending_cents'])
-            self.summary.setText(f"Valor de los productos: {format_cop(quote['gross_cents'])}\nDescuento del saldo por cobrar: {format_cop(discount)}\nA reembolsar: {format_cop(quote['credit_cents']-discount)}\nParte no reembolsada: {format_cop(quote['gross_cents']-quote['credit_cents'])}")
+            discount=quote['credit_cents']-quote['refund_cents']
+            self.summary.setText(f"Valor de los productos: {format_cop(quote['gross_cents'])}\nDescuento del saldo por cobrar: {format_cop(discount)}\nA reembolsar: {format_cop(quote['refund_cents'])}\nParte no reembolsada: {format_cop(quote['gross_cents']-quote['credit_cents'])}")
             self.save.setEnabled(bool(self.reason.toPlainText().strip()))
-        except StorageError as exc:self.summary.setText(str(exc))
+        except StorageError as exc:
+            self.summary.setText(str(exc))
+            self.review_recovery.setVisible(isinstance(exc,PendingRecoveryError))
     def persist(self):
         if not self.save.isEnabled():return
         try:
@@ -84,6 +121,8 @@ class ReturnDialog(QDialog):
             self.save.setEnabled(False)
             row=self.repo.create(self.sale_id,self.selections(),self.returned_on.date().toPython(),self.reason.toPlainText(),request_id=self.request_id,expected=self.snapshot)
             self.saved.emit(row['id']);self.accept()
+        except PendingRecoveryError:
+            self.update_quote()
         except StorageError as exc:self.error.setText(str(exc));self.save.setEnabled(True)
 
 
@@ -144,7 +183,9 @@ class ReturnsDialog(QDialog):
         self.refund_button.clicked.connect(self.refund);self.table.itemSelectionChanged.connect(self.actions);self.filter.currentIndexChanged.connect(self.refresh);self.refresh()
     def refresh(self):
         mode=self.filter.currentData()
-        self.rows=[r for r in self.repo.list(self.sale_id) if (mode is False or mode is True and not r['cancelled_at'] and r['refund_cents'] and not r['refunded_on'] or mode=='recovery' and r['recovery_due_cents'] and not r['recovered_on'] or mode=='cancelled' and r['cancelled_at'])]
+        records=self.repo.list(self.sale_id)
+        self.recoveries={r['sale_id'] for r in records if r['recovery_due_cents'] and not r['recovered_on']}
+        self.rows=[r for r in records if (mode is False or mode is True and not r['cancelled_at'] and r['refund_cents'] and not r['refunded_on'] or mode=='recovery' and r['recovery_due_cents'] and not r['recovered_on'] or mode=='cancelled' and r['cancelled_at'])]
         self.table.setRowCount(len(self.rows))
         for i,r in enumerate(self.rows):
             state=return_state(r)
@@ -159,7 +200,10 @@ class ReturnsDialog(QDialog):
         self.summary.setText(f'{len(self.rows)} devoluciones · Reembolsos pendientes: {format_cop(pending)} · Por recuperar: {format_cop(recovery)}');self.actions()
     def actions(self):
         index=selected_row(self.table);row=self.rows[index] if 0<=index<len(self.rows) else None
-        self.refund_button.setEnabled(bool(row and not row['cancelled_at'] and row['refund_cents'] and not row['refunded_on']))
+        pending=bool(row and not row['cancelled_at'] and row['refund_cents'] and not row['refunded_on'])
+        blocked=pending and row['sale_id'] in self.recoveries
+        self.refund_button.setEnabled(pending and not blocked)
+        self.refund_button.setToolTip('Revisa el filtro «Dinero por recuperar» para esta venta.' if blocked else '')
         self.cancel_button.setEnabled(bool(row and not row['cancelled_at']))
         self.recover_button.setEnabled(bool(row and row['cancelled_at'] and row['recovery_due_cents'] and not row['recovered_on']))
     def refund(self):

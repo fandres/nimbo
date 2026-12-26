@@ -15,11 +15,15 @@ from ..storage import FieldError, StorageError
 from ..catalog import ValidationError
 from .sales_widgets import note,amount,date_edit,account_combo,error_text,shipping_method_combo,cents_text
 from .sale_summary import SaleSummary
+from .sale_note import SaleNoteDialog
+from .internal_note import show_note_status
+from .sale_trash import delete_tip
 from .receipt_dialog import PaymentMethodCombo,estimated_commission,preview_payment
 from .style import STYLE,format_cop
 
 
 class SaleDetailDialog(QDialog):
+    deleted=Signal(int)
     saved=Signal(int)
 
     def __init__(self,sale_id,settings,sales,parent=None,preferences=None):
@@ -32,7 +36,13 @@ class SaleDetailDialog(QDialog):
         self.setWindowTitle(f'Venta #{sale_id}')
         self.setModal(True);self.resize(1280,780);self.setMinimumSize(760,460);self.setStyleSheet(STYLE)
         root=QVBoxLayout(self);root.setContentsMargins(20,10,20,10);root.setSpacing(10)
-        root.addWidget(note(f'Venta #{sale_id} · {QDate.fromString(self.sale["sold_on"],"yyyy-MM-dd").toString("dd/MM/yyyy")}', 'heading'))
+        header = QHBoxLayout()
+        header.addWidget(note(f'Venta #{sale_id} · {QDate.fromString(self.sale["sold_on"],"yyyy-MM-dd").toString("dd/MM/yyyy")}', 'heading'), 1)
+        self.note_button = QPushButton()
+        self.note_button.setObjectName('secondaryAction')
+        self.note_button.clicked.connect(self.edit_note)
+        header.addWidget(self.note_button)
+        root.addLayout(header)
         self.cancelled_notice=note('', 'error')
         root.addWidget(self.cancelled_notice);self.cancelled_notice.hide()
         customer=QFrame();customer.setObjectName('saleSection');customer_box=QVBoxLayout(customer)
@@ -59,10 +69,13 @@ class SaleDetailDialog(QDialog):
             return layout
         invoice=section('1 · Productos y factura')
         self.products=QListWidget();self.products.setWordWrap(True);self.products.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff);self.products.setMinimumHeight(70);self.products.setMaximumHeight(110)
-        for line in self.sale['lines']:
-            text=f'{line["quantity"]} × {line["code"]} · {line["name"]} — {format_cop(line.get("line_total_cents",line["quantity"]*line["unit_price_cents"]))}'
-            self.products.addItem(text);self.products.item(self.products.count()-1).setToolTip(text)
+        self.show_products()
         invoice.addWidget(self.products)
+        if sales.fields.list():
+            self.fields_button = QPushButton('Información adicional')
+            self.fields_button.setObjectName('quietAction')
+            invoice.addWidget(self.fields_button)
+            self.fields_button.clicked.connect(self.edit_fields)
         self.edit_products=QPushButton('Editar productos');self.edit_products.setObjectName('quietAction')
         heading=invoice.takeAt(0).widget();heading_row=QHBoxLayout();heading_row.addWidget(heading,1);heading_row.addWidget(self.edit_products)
         invoice.insertLayout(0,heading_row);self.edit_products.clicked.connect(self.edit_lines)
@@ -130,9 +143,10 @@ class SaleDetailDialog(QDialog):
         self.summary=SaleSummary();root.addWidget(self.summary)
         self.error=note('','error');self.error.hide();root.addWidget(self.error)
         footer=QHBoxLayout();footer.addWidget(note('Edita los campos disponibles. Los datos registrados se muestran como solo lectura.'),1)
-        self.cancel_button=QPushButton('Anular venta');self.cancel_button.setObjectName('removeAction')
+        self.cancel_button=QPushButton('Anular venta');self.cancel_button.setObjectName('cancelOperation')
+        self.cancel_button.setToolTip('Excluye la venta de los totales y conserva su historial.')
         footer.addWidget(self.cancel_button);self.cancel_button.clicked.connect(self.cancel_sale)
-        self.delete_button=QPushButton('Eliminar');self.delete_button.setObjectName('removeAction')
+        self.delete_button=QPushButton('Eliminar venta');self.delete_button.setObjectName('deleteOperation')
         footer.addWidget(self.delete_button);self.delete_button.clicked.connect(self.delete_sale)
         self.history_button=QPushButton('Historial');footer.addWidget(self.history_button);self.history_button.clicked.connect(self.show_history)
         footer.addWidget(attachment_button(sales.connection,'sale',sale_id,self))
@@ -163,9 +177,9 @@ class SaleDetailDialog(QDialog):
     def refresh_payments(self,*args):
         self.sale=self.sales.get(self.sale_id);self.load_saved_state();self.saved.emit(self.sale_id)
 
-    def add_payment(self):
+    def add_payment(self, *, partial=True):
         from .receipt_dialog import ReceiptDialog
-        dialog=ReceiptDialog(self.sale_id,self.settings,self.sales,self,partial=True,preferences=self.preferences)
+        dialog=ReceiptDialog(self.sale_id,self.settings,self.sales,self,partial=partial,preferences=self.preferences)
         dialog.saved.connect(self.refresh_payments);dialog.exec()
 
     def show_payments(self):
@@ -191,6 +205,7 @@ class SaleDetailDialog(QDialog):
                 if QMessageBox.question(self,'Condiciones para venta anterior',f"Esta venta no tiene condiciones guardadas. ¿Aplicar la política actual: {policy['days']} días desde la venta y {policy['percent']} % de reembolso?",QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
                 repo.adopt_policy(self.sale_id)
             dialog=ReturnDialog(repo,self.sale_id,self)
+            dialog.recovery_changed.connect(self.refresh_payments)
             if dialog.exec():
                 self.sale=self.sales.get(self.sale_id);self.pending_lines=None;self.pending_discount=None;self.load_saved_state();self.saved.emit(self.sale_id)
                 self.show_returns()
@@ -218,7 +233,19 @@ class SaleDetailDialog(QDialog):
             combo.addItem(name,key);index=combo.count()-1
         combo.setCurrentIndex(max(0,index))
 
+    def update_note_button(self):
+        editable = not self.sale['cancelled_at'] and self.sales.permissions()['edit']
+        show_note_status(self.note_button, self.sale['internal_note'], editable)
+
+    def edit_note(self):
+        dialog = SaleNoteDialog(self, sales=self.sales, sale=self.sale)
+        if dialog.exec():
+            self.sale = dialog.sale
+            self.update_note_button()
+            self.saved.emit(self.sale_id)
+
     def load_saved_state(self):
+        self.update_note_button()
         self.update_due_button()
         r=self.sale['receipt'];p=self.sale['shipping_payment']
         self.payment_method.setEnabled(not r and not self.sale['cancelled_at'] and self.sales.permissions()['edit'])
@@ -240,23 +267,32 @@ class SaleDetailDialog(QDialog):
         self.cancelled_notice.setVisible(cancelled)
         permissions=self.sales.permissions()
         self.cancel_button.setVisible(not cancelled and permissions['cancel']);self.save.setVisible(not cancelled and permissions['edit'])
-        self.edit_products.setEnabled(not cancelled and permissions['edit'] and not self.sale['receipt'])
-        self.edit_products.setToolTip('Para corregir productos de una venta con cobros, corrige primero los registros en Historial de cobros.' if self.sale['receipt'] else 'Corregir productos, cantidades, precios y descuento')
+        blocked = self.sales.product_edit_block(self.sale)
+        self.edit_products.setEnabled(not blocked)
+        self.edit_products.setText('Agregar productos' if self.sale['receipt'] else 'Editar productos')
+        self.edit_products.setToolTip(blocked or ('Agregar productos o accesorios sin cambiar los cobros registrados'
+            if self.sale['receipt'] else 'Corregir productos, cantidades, precios y descuento'))
+        hint = blocked or self.sales.edit_deadline_text(self.sale)
+        self.products.setToolTip(hint)
+        for index in range(self.products.count()):
+            item = self.products.item(index)
+            item.setToolTip(item.text() + '\n' + hint)
         self.withholding.setToolTip('La retención de los cobros registrados se conserva en el historial.' if self.sale['receipt'] else '')
         self.withholding.setEnabled(not cancelled and permissions['edit'] and not self.sale['receipt'])
         self.add_payment_button.setEnabled(not cancelled and permissions['edit'] and self.sale['collection_pending_cents']>0)
-        self.delete_button.setVisible(permissions['delete'])
         if cancelled:
             self.cancelled_notice.setText("ANULADA · Excluida de los totales. Motivo: "+(self.sale["cancellation_reason"] or "Sin especificar"))
         has_returns=bool(self.sales.connection.execute('SELECT 1 FROM customer_returns WHERE sale_id=?',(self.sale_id,)).fetchone())
         self.has_returns=has_returns
+        self.delete_button.setEnabled(permissions['delete'] and not has_returns)
+        self.delete_button.setToolTip(delete_tip(permissions, has_returns))
         self.sale_pdf.setEnabled(not cancelled)
         self.return_button.setEnabled(not cancelled)
         self.return_history.setEnabled(has_returns)
         self.return_balance.setVisible(has_returns)
         self.return_balance.setText(f"Ajuste por devoluciones: {format_cop(self.sale.get('return_credit_cents',0))} · Total neto: {format_cop(self.sale.get('net_total_cents',self.sale['total_cents']))} · Por recuperar: {format_cop(self.sale.get('recovery_pending_cents',0))}" if has_returns else '')
         if has_returns:
-            self.save.setEnabled(False);self.cancel_button.setEnabled(False);self.delete_button.setEnabled(False);self.edit_products.setEnabled(False);self.payment_method.setEnabled(False)
+            self.save.setEnabled(False);self.cancel_button.setEnabled(False);self.edit_products.setEnabled(False);self.payment_method.setEnabled(False)
             self.cancelled_notice.setText('Venta con devoluciones: conserva sus datos originales. Para cobrar el saldo restante, usa Confirmar cobro desde Ventas.');self.cancelled_notice.show()
         if cancelled or has_returns or not permissions['edit']:
             for widget in (self.customer_alias,self.customer_phone,self.customer_email,self.invoice,self.withholding,self.tracking,self.received,self.receipt_date,self.account,self.commission,self.shipping_paid,self.shipping_date,self.shipping_method,self.shipping_account):widget.setEnabled(False)
@@ -310,8 +346,27 @@ class SaleDetailDialog(QDialog):
         else:self.recorded_shipping.setText('Solo lectura · Envío pendiente de pago.' if sale['shipping_cost_cents'] else 'Solo lectura · Sin costo de envío.')
         if shipping and not tracking_edit:self.recorded_shipping.setText(self.recorded_shipping.text()+'\nGuía registrada: '+(sale['tracking_number'] or 'Sin registrar'))
 
+    def show_products(self):
+        self.products.clear()
+        for line in self.sale['lines']:
+            text=f'{line["quantity"]} × {line["code"]} · {line["name"]} — {format_cop(line.get("line_total_cents",line["quantity"]*line["unit_price_cents"]))}'
+            self.products.addItem(text);self.products.item(self.products.count()-1).setToolTip(text)
+
     def edit_lines(self):
         from .sale_lines_dialog import SaleLinesDialog
+        blocked = self.sales.product_edit_block(self.sale)
+        if blocked:
+            self.error.setText(blocked)
+            self.error.show()
+            return
+        if self.sale['receipt']:
+            dialog = SaleLinesDialog(self.sales.connection, (), self, sale=self.sale, sales=self.sales)
+            if dialog.exec() == QDialog.Accepted:
+                self.refresh_payments()
+                self.show_products()
+                if dialog.collect_after:
+                    self.add_payment(partial=False)
+            return
         original=self.pending_lines or tuple(SaleLineInput(l['product_id'],l['quantity'],l['unit_price_cents']) for l in self.sale['lines'])
         dialog=SaleLinesDialog(self.sales.connection, original, self,
                                discount=self.pending_discount or discount_inputs(self.sale),
@@ -341,20 +396,42 @@ class SaleDetailDialog(QDialog):
         self.update_summary()
 
     def delete_sale(self):
-        answer=QMessageBox.warning(self,'Eliminar venta definitivamente',
-            f'¿Eliminar la venta #{self.sale_id}, sus cobros, pagos e historial? Se revertirá su efecto en inventario y saldos. No se puede deshacer. Las copias físicas de documentos se conservan. Esto no anula la factura electrónica.',
+        days = self.sales.trash.days()
+        answer=QMessageBox.warning(self,'Enviar venta a la papelera',
+            f'¿Enviar la venta #{self.sale_id} a la papelera? Se revertirá su efecto en inventario y saldos. Podrás recuperarla durante {days} días. Después se eliminará definitivamente. Esto no anula la factura electrónica.',
             QMessageBox.Yes|QMessageBox.No,QMessageBox.No)
         if answer!=QMessageBox.Yes:return
         try:
-            self.sales.delete(self.sale_id);self.saved.emit(self.sale_id);self.accept()
+            self.sales.delete(self.sale_id)
+            self.saved.emit(self.sale_id)
+            self.accept()
+            self.deleted.emit(self.sale_id)
         except StorageError as error:self.error.setText(str(error));self.error.show()
+
+    def edit_fields(self):
+        from .custom_fields import ValuesDialog
+        dialog = ValuesDialog(self, self.sales.fields.list(), sales=self.sales, sale=self.sale)
+        if dialog.exec():
+            self.sale = dialog.sale
+            self.saved.emit(self.sale_id)
 
     def show_history(self):
         dialog=QDialog(self);dialog.setWindowTitle('Historial de cambios');dialog.resize(700,500)
         root=QVBoxLayout(dialog);text=QPlainTextEdit();text.setReadOnly(True);root.addWidget(text)
         entries=[]
+        names = {f.key:f.name for f in self.sales.fields.list(True)}
         for row in self.sales.history(self.sale_id):
             before=json.loads(row['before_json']);after=json.loads(row['after_json'])
+            if before.get('internal_note') != after.get('internal_note'):
+                entries.append(f"{row['created_at']} · Nota interna · {before.get('internal_note') or '—'} → {after.get('internal_note') or '—'}")
+                continue
+            old, new = before.get('custom_values', {}), after.get('custom_values', {})
+            for key in sorted(old.keys() | new.keys()):
+                if old.get(key) != new.get(key):
+                    entries.append(f"{row['created_at']} · {names.get(key,key)}: {old.get(key,'—')} → {new.get(key,'—')}")
+            if after.get('products_closed_at') and not before.get('products_closed_at'):
+                entries.append(row['created_at'] + ' · Cierre manual de edición de productos')
+                continue
             entries.append(row['created_at']+'\nAntes: '+format_cop(before['total_cents'])+' → Después: '+format_cop(after['total_cents']))
             for title,data in [('Antes',before),('Después',after)]:
                 if data.get('discount_cents'):

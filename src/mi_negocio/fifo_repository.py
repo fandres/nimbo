@@ -1,15 +1,41 @@
 """Reconstruct valuation using existing inventory events; never writes or commits."""
 from collections import defaultdict
+from dataclasses import dataclass, field
 import json
 from .fifo import FifoLedger, Lot
 from .purchase_allocation import ALLOCATION_FIELDS, purchase_progress
 from .purchases_repository import PurchasesRepository, draft_from_record
+from .storage import StorageError
 
 
-def reconstruct_fifo(connection):
+@dataclass
+class RestoreTrial:
+    """Replay as if the sale never left inventory, independently per product."""
+    trash_key: str
+    original_costs: dict = field(default_factory=dict)
+    conflicts: set = field(default_factory=set)
+
+    def can_replay(self, ledger, product, delta, kind, parts):
+        if product in self.conflicts:
+            return False
+        if delta < 0:
+            if kind == 'reversal':
+                # A reversal must still be able to remove its own receipt.
+                available = sum(q for lot in ledger.lots[product] if lot.receipt_id == int(parts[1])
+                                for _, q in lot.free)
+            else:
+                available = ledger.available(product)
+            if available < -delta:
+                self.conflicts.add(product)
+                return False
+        return True
+
+
+def reconstruct_fifo(connection, *, trial=None):
     ledger = FifoLedger()
     state = connection.execute('SELECT * FROM inventory_state WHERE id=1').fetchone()
     receipts = {r['id']: dict(r) for r in connection.execute('SELECT * FROM purchase_receipts')}
+    deleted_dates = dict(connection.execute('SELECT id,received_on FROM trash_receipt_dates'))
     lines = defaultdict(list)
     for row in connection.execute('SELECT * FROM receipt_lines ORDER BY id'):
         lines[row['receipt_id']].append(dict(row))
@@ -50,9 +76,21 @@ def reconstruct_fifo(connection):
         return added
 
     baseline = [r[0] for r in connection.execute('SELECT receipt_id FROM inventory_baseline_receipts ORDER BY receipt_id')]
+    # Paired events still belong to the stock history. Only valuation skips them.
+    # Older restore: events retain their original allocation at restoration time.
+    paired = {(product, 'trash:' + key.split(':', 1)[1]) for product, key in connection.execute(
+        "SELECT product_id,operation_key FROM inventory_movements WHERE kind='sale' AND operation_key GLOB 'restore-fifo:*'")}
     for event in connection.execute('SELECT * FROM inventory_movements ORDER BY id'):
         product, delta, kind = event['product_id'], event['delta'], event['kind']
         parts = event['operation_key'].split(':')
+        if parts[0] == 'restore-fifo' or (product, event['operation_key']) in paired:
+            continue
+        if trial and event['operation_key'] == trial.trash_key:
+            trial.original_costs[product] = ledger.value(int(parts[1]), product)['cost_cents']
+            continue
+        testing = trial is not None and product in trial.original_costs
+        if testing and not trial.can_replay(ledger, product, delta, kind, parts):
+            continue
         if kind == 'opening':
             added = sum(add_receipt(key, product) for key in baseline) if state['mode'] == 'receipts' else 0
             if delta > added:
@@ -61,7 +99,13 @@ def reconstruct_fifo(connection):
             elif added > delta:
                 ledger.consume(product, added-delta)
         elif kind == 'receipt':
-            added = add_receipt(int(parts[1]), product)
+            rid = int(parts[1])
+            if rid in deleted_dates:
+                # Conservar el orden de los lotes hasta el movimiento de reversión.
+                ledger.add(Lot(('archived', event['id']), product, delta, None,
+                               (deleted_dates[rid], rid, event['id']), receipt_id=rid))
+                continue
+            added = add_receipt(rid, product)
             if added < delta:
                 ledger.add(Lot(('missing-receipt', event['id']), product, delta-added, None,
                                (event['created_at'][:10], 0, event['id']), reason='Recepción sin detalle trazable'))
@@ -76,7 +120,13 @@ def reconstruct_fifo(connection):
             ledger.customer_return(line['sale_id'],line['id'],product,line['quantity'],line['disposition']=='available')
         elif kind == 'customer_return_cancellation':
             line=connection.execute('SELECT l.*,r.sale_id FROM customer_return_lines l JOIN customer_returns r ON r.id=l.return_id WHERE l.id=?',(int(parts[1]),)).fetchone()
-            ledger.cancel_customer_return(line['sale_id'],line['id'],product,line['disposition']=='available')
+            try:
+                ledger.cancel_customer_return(line['sale_id'],line['id'],product,line['disposition']=='available')
+            except StorageError:
+                if not testing:
+                    raise
+                # The proposed allocation would invalidate an existing cancellation.
+                trial.conflicts.add(product)
         elif kind == 'outflow':
             key = ('outflow', int(parts[1]))
             ledger.consume(product, -delta, sale_id=key)
@@ -95,8 +145,19 @@ def reconstruct_fifo(connection):
     return ledger
 
 
-def receipt_has_sales(connection, receipt_id):
+def receipt_has_sales(connection, receipt_id, *, require_full_lot=False):
     ledger = reconstruct_fifo(connection)
+    if require_full_lot:
+        available = defaultdict(int)
+        for product, lots in ledger.lots.items():
+            for lot in lots:
+                if lot.receipt_id == receipt_id:
+                    available[product] += sum(count for _, count in lot.free)
+        for product, qty in connection.execute(
+                'SELECT product_id,SUM(quantity) FROM receipt_lines WHERE receipt_id=? GROUP BY product_id',
+                (receipt_id,)):
+            if available[product] < qty:
+                return True
     active = {r[0] for r in connection.execute('SELECT id FROM sales WHERE cancelled_at IS NULL')}
     active.update(('outflow', r[0]) for r in connection.execute('SELECT id FROM inventory_outflows WHERE cancelled_at IS NULL'))
     active.update(('customer-return',r[0]) for r in connection.execute("SELECT id FROM customer_return_lines"))

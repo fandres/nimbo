@@ -131,7 +131,7 @@ def test_backup_v28_still_validates_full_schema(tmp_path):
     cat=CatalogRepository(tmp_path/'old'/'catalog.sqlite3')
     for table in ('quick_entries','quick_entry_settings','sale_revisions'):cat.connection.execute('DROP TABLE '+table)
     cat.connection.execute('PRAGMA user_version=28');cat.connection.commit()
-    with pytest.raises(BackupError,match='estructura'):create_backup(cat.connection,tmp_path/'bad.zip',{})
+    with pytest.raises(BackupError,match='estructura'):create_backup(cat.connection,tmp_path/'bad.nimbo',{}, password='prueba de respaldo')
     cat.close()
 
 
@@ -140,8 +140,8 @@ def test_pending_and_preference_survive_backup_and_reopen(tmp_path):
     cat=CatalogRepository(tmp_path/'data'/'catalog.sqlite3');repo=QuickEntriesRepository(cat.connection)
     saved=repo.save('expenses',{'concept':'Pendiente','amount':'123,45'})
     repo.set_include_provisional(True)
-    create_backup(cat.connection,tmp_path/'backup.zip',{});cat.close()
-    unpack_backup(tmp_path/'backup.zip',tmp_path/'copy')
+    create_backup(cat.connection,tmp_path/'backup.nimbo',{}, password='prueba de respaldo');cat.close()
+    unpack_backup(tmp_path/'backup.nimbo',tmp_path/'copy', password='prueba de respaldo')
     restored=CatalogRepository(tmp_path/'copy'/'catalog.sqlite3');repo=QuickEntriesRepository(restored.connection)
     assert repo.include_provisional()
     assert repo.get(saved['id'])['payload']==saved['payload']

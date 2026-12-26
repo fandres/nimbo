@@ -225,8 +225,8 @@ def test_portable_backup_keeps_review_and_unchecked_items(money, tmp_path):
     money.set_opening(1, START, 0)
     money.add('contribution', END, 1000, 'Aporte', None, 1, request_id='one')
     money.save_reconciliation(money.reconciliation(1, END), 900, set(), 'Por revisar')
-    create_backup(money.connection, tmp_path/'backup.zip', {})
-    unpack_backup(tmp_path/'backup.zip', tmp_path/'out')
+    create_backup(money.connection, tmp_path/'backup.nimbo', {}, password='prueba de respaldo')
+    unpack_backup(tmp_path/'backup.nimbo', tmp_path/'out', password='prueba de respaldo')
     copy = CatalogRepository(tmp_path/'out'/'catalog.sqlite3')
     try:
         view = MoneyRepository(copy.connection).reconciliation(1, END)

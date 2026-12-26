@@ -68,6 +68,21 @@ class DisplayPreferences:
     def require_sale_identification(self):
         return self.settings.value('sales/require_customer_identification',False,type=bool)
 
+    def sale_mode_enabled(self, mode):
+        return self.settings.value('sales/entry/' + mode, True, type=bool)
+
+    def set_sale_mode(self, mode, enabled):
+        previous = self.sale_mode_enabled(mode)
+        key = 'sales/entry/' + mode
+        self.settings.setValue(key, bool(enabled))
+        self.settings.sync()
+        if self.settings.status() != QSettings.NoError:
+            self.settings.setValue(key, previous)
+            raise OSError('No se pudo guardar la forma de registrar ventas.')
+
+    def preferred_sale_mode(self):
+        return next((mode for mode in ('form', 'sheet', 'templates') if self.sale_mode_enabled(mode)), None)
+
     def set_require_sale_identification(self, enabled):
         self.settings.setValue('sales/require_customer_identification',bool(enabled))
         self.settings.sync()

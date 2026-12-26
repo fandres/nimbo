@@ -1,6 +1,6 @@
 """Conceptos seleccionables para el registro mensual opcional."""
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QCheckBox,QLineEdit,QComboBox,QPushButton,QScrollArea
+from PySide6.QtCore import Signal, Qt, QSignalBlocker
+from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QCheckBox,QLineEdit,QComboBox,QPushButton,QListWidget,QListWidgetItem
 from ..monthly_expenses import MonthlyExpenses
 from ..expenses_repository import ExpensesRepository
 from ..loans_repository import LoansRepository
@@ -14,9 +14,14 @@ class MonthlyExpenseSettings(QWidget):
         box=QVBoxLayout(self);box.addWidget(note('Gastos del mes','cardTitle'))
         self.enabled=QCheckBox('Activar tabla de gastos del mes');self.enabled.setChecked(self.repo.enabled());box.addWidget(self.enabled)
         box.addWidget(note('Selecciona los conceptos que quieres completar al cierre de cada mes. No se generan gastos automáticamente. Desmarcar un concepto conserva los meses anteriores.'))
-        self.list=QWidget();self.list_box=QVBoxLayout(self.list);scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(self.list);box.addWidget(scroll,1)
+        self.list = QListWidget()
+        self.list.setAccessibleName('Conceptos habituales')
+        self.list.itemChanged.connect(self._toggle_template)
+        box.addWidget(self.list, 1)
         self.name=QLineEdit();self.name.setPlaceholderText('Nuevo concepto habitual')
         self.source=QComboBox();self.source.addItem('Selecciona categoría o préstamo',None)
+        self.source.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.source.setMinimumContentsLength(20)
         self.refresh_sources()
         row=QHBoxLayout();row.addWidget(self.name,1);row.addWidget(self.source,1);self.add=QPushButton('Agregar concepto');row.addWidget(self.add);box.addLayout(row)
         box.addWidget(note('Para cuotas bancarias selecciona un préstamo: la tabla separará capital e intereses. Puedes crearlo primero en Gastos → Préstamos.'))
@@ -30,15 +35,18 @@ class MonthlyExpenseSettings(QWidget):
     def showEvent(self,event):
         super().showEvent(event);self.refresh_sources();self.reload()
     def reload(self):
-        while self.list_box.count():
-            item=self.list_box.takeAt(0)
-            if item.widget():item.widget().deleteLater()
         categories={c['id']:c['name'] for c in ExpensesRepository(self.repo.connection).categories(True)}
-        for t in self.repo.templates():
-            label=t['name']+' · '+('Cuota de préstamo' if t['loan_id'] else categories.get(t['category_id'],''))
-            check=QCheckBox(label);check.setChecked(bool(t['enabled']));self.list_box.addWidget(check)
-            check.toggled.connect(lambda value,key=t['id']:self.select(key,value))
-        self.list_box.addStretch()
+        with QSignalBlocker(self.list):
+            self.list.clear()
+            for t in self.repo.templates():
+                label=t['name']+' · '+('Cuota de préstamo' if t['loan_id'] else categories.get(t['category_id'],''))
+                item = QListWidgetItem(label)
+                item.setToolTip(label)
+                item.setData(Qt.UserRole, t['id'])
+                item.setCheckState(Qt.Checked if t['enabled'] else Qt.Unchecked)
+                self.list.addItem(item)
+    def _toggle_template(self, item):
+        self.select(item.data(Qt.UserRole), item.checkState() == Qt.Checked)
     def set_enabled(self,value):
         try:self.repo.set_enabled(value);self.reload();self.refresh_sources();self.changed.emit();self.error.clear()
         except StorageError as exc:

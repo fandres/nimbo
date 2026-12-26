@@ -29,6 +29,8 @@ def test_partial_restock_refund_once_and_sale_guards(ctx):
     cat,p,inv,sales,sale,repo=setup(ctx)
     before=MoneyRepository(cat.connection).summary(date.today(),date.today())['net']
     row=put(repo,sale)
+    with pytest.raises(StorageError, match='devoluciones'):
+        sales.add_products(sale['id'], (SaleLineInput(p.id, 1, 100000),), expected_sale=sales.get(sale['id']))
     assert balance(inv,p)==3
     assert row['credit_cents']==80000 and row['refund_cents']==80000
     assert row['refunded_on'] is None
@@ -145,8 +147,8 @@ def test_returns_backup_and_original_receipt_guard(ctx,tmp_path):
     receipt=cat.connection.execute('SELECT * FROM purchase_receipts').fetchone()
     purchase=cat.connection.execute('SELECT * FROM purchases').fetchone()
     with pytest.raises(StorageError):PurchaseReceiptsRepository(cat.connection).reverse(receipt['id'],'error',expected_revision=purchase['revision'])
-    create_backup(cat.connection,tmp_path/'b.zip',{})
-    unpack_backup(tmp_path/'b.zip',tmp_path/'restored')
+    create_backup(cat.connection,tmp_path/'b.nimbo',{}, password='prueba de respaldo')
+    unpack_backup(tmp_path/'b.nimbo',tmp_path/'restored', password='prueba de respaldo')
     c=CatalogRepository(tmp_path/'restored/catalog.sqlite3')
     assert CustomerReturnsRepository(c.connection).get(row['id'])['refund_cents']==240000
     assert c.connection.execute('PRAGMA foreign_key_check').fetchall()==[]

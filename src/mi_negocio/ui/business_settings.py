@@ -8,6 +8,7 @@ from ..document_design import PageDesign, receipt_design, save_receipt_design
 from ..storage import StorageError, operation
 from .document_design import DocumentDesignDialog
 from .sales_widgets import note
+from .settings_navigation import panel
 
 
 class ReceiptDesignDialog(DocumentDesignDialog):
@@ -76,53 +77,69 @@ class BusinessSettings(QWidget):
         self.preferences = preferences
         self.connection = connection
         self.logo_path = Path(logo_path)
-        box = QVBoxLayout(self)
+        self.setProperty('separatePanels', True)
+        layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+        identity, box = panel()
+        layout.addWidget(identity)
         box.addWidget(note('Nombre del emprendimiento', 'cardTitle'))
         self.name = QLineEdit(preferences.business_name())
         self.name.setMaxLength(120)
         self.name.setPlaceholderText('Ej. Papel y Punto')
-        box.addWidget(self.name)
         save = QPushButton('Guardar nombre');save.setObjectName('primary')
-        save.clicked.connect(self.save_name);box.addWidget(save)
+        save.clicked.connect(self.save_name)
+        name_row = QHBoxLayout()
+        name_row.addWidget(self.name, 1)
+        name_row.addWidget(save)
+        box.addLayout(name_row)
+        brand, box = panel()
+        layout.addWidget(brand)
         box.addWidget(note('Logo del emprendimiento', 'cardTitle'))
         self.preview = QLabel();self.preview.setFixedSize(180,120)
-        self.preview.setAlignment(Qt.AlignCenter);box.addWidget(self.preview)
+        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setStyleSheet('background:#f5f7fb; border:1px solid #e1e7f0; border-radius:9px; color:#64748b')
+        preview_row = QHBoxLayout()
+        preview_row.addWidget(self.preview)
+        actions = QVBoxLayout()
+        preview_row.addLayout(actions, 1)
+        box.addLayout(preview_row)
         row = QHBoxLayout()
-        upload = QPushButton('Cargar / cambiar logo');upload.clicked.connect(self.choose_logo)
+        self.upload = upload = QPushButton('Cargar / cambiar logo');upload.clicked.connect(self.choose_logo)
         remove = QPushButton('Quitar logo');remove.clicked.connect(self.remove_logo)
-        row.addWidget(upload);row.addWidget(remove);row.addStretch();box.addLayout(row)
-        box.addWidget(note('PNG, JPG o WebP. Se guarda una copia; el archivo original se conserva. El logo se aplica al seleccionarlo.'))
-        self.status = note('');box.addWidget(self.status)
+        row.addWidget(upload);row.addWidget(remove);row.addStretch();actions.addLayout(row)
+        actions.addWidget(note('PNG, JPG o WebP. El logo se aplica al seleccionarlo. Se conserva el archivo original.'))
+        contact, box = panel()
+        layout.addWidget(contact)
+        box.addWidget(note('Datos para cotizaciones', 'cardTitle'))
+        self.contact = QPushButton('Editar datos de la empresa →')
+        box.addWidget(self.contact)
+        self.status = note('');layout.addWidget(self.status)
         self.open_demo = QPushButton('Explorar la papelería de ejemplo')
         self.open_demo.setToolTip('Prueba Nimbo con datos ficticios en una sesión independiente.')
-        actions = QHBoxLayout()
         self.receipts = QPushButton('Personalizar comprobantes')
         self.receipts.setToolTip('Diseño de los comprobantes de venta y pago y del estado de cuenta.')
         self.receipts.clicked.connect(self.edit_receipts)
-        actions.addWidget(self.receipts)
         self.quotes = QPushButton('Personalizar cotizaciones')
-        actions.addWidget(self.quotes)
-        actions.addWidget(self.open_demo)
-        actions.addStretch()
-        box.addLayout(actions)
-        box.addStretch()
+        self.contact.clicked.connect(self.quotes.click)
+        self.document_status = note('')
+        layout.addStretch()
         self.refresh_preview()
 
     def edit_receipts(self):
         try:
             dialog = ReceiptDesignDialog(self.preferences, self.connection, self.preview.pixmap(), self)
         except StorageError as exc:
-            self.status.setText(str(exc))
+            self.document_status.setText(str(exc))
             return
         if dialog.exec() == QDialog.Accepted:
-            self.status.setText('Datos de los comprobantes guardados.')
+            self.document_status.setText('Datos de los comprobantes guardados.')
         dialog.deleteLater()
 
     def refresh_preview(self):
         pixmap = QPixmap(str(self.logo_path)) if self.logo_path.is_file() else QPixmap()
         self.preview.clear()
         if pixmap.isNull():self.preview.setText('Sin logo propio')
-        else:self.preview.setPixmap(pixmap.scaled(180,120,Qt.KeepAspectRatio,Qt.SmoothTransformation))
+        else:self.preview.setPixmap(pixmap.scaled(170,110,Qt.KeepAspectRatio,Qt.SmoothTransformation))
 
     def save_name(self):
         try:

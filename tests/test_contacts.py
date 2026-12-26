@@ -37,7 +37,7 @@ def test_migration_preserves_operation_snapshots(tmp_path):
     c.execute('DROP TABLE contact_sales');c.execute('DROP TABLE contact_purchases');c.execute('DROP TABLE contacts')
     c.execute('PRAGMA user_version=29');c.commit();cat.close()
     cat=CatalogRepository(tmp_path/'db')
-    assert cat.connection.execute('PRAGMA user_version').fetchone()[0] == 42
+    assert cat.connection.execute('PRAGMA user_version').fetchone()[0] == 50
     assert not cat.connection.execute('PRAGMA foreign_key_check').fetchall()
     assert list(tmp_path.glob('db.backup-*'))
     cat.close()
@@ -91,15 +91,15 @@ def test_legacy_backups_and_contact_backup_restore(tmp_path):
     from mi_negocio.backup_restore import prepare_restore,apply_restore
     path=tmp_path/'business'/'catalog.sqlite3';cat=CatalogRepository(path)
     repo=ContactsRepository(cat.connection);contact=repo.save(dict(name='Original',customer=True))
-    backup=tmp_path/'backup.zip';create_backup(cat.connection,backup,{})
+    backup=tmp_path/'backup.nimbo';create_backup(cat.connection,backup,{}, password='prueba de respaldo')
     repo.save(dict(contact,name='Modificado'),contact['id'],contact['revision'])
-    prepare_restore(cat.connection,backup,{});cat.close();apply_restore(path,lambda _:None)
+    prepare_restore(cat.connection,backup,{}, password='prueba de respaldo', safety_password='otra clave de prueba');cat.close();apply_restore(path,lambda _:None)
     cat=CatalogRepository(path)
     assert ContactsRepository(cat.connection).get(contact['id'])['name']=='Original'
     for table in ('contact_sales','contact_purchases','contacts'):cat.connection.execute('DROP TABLE '+table)
     cat.connection.execute('PRAGMA user_version=29');cat.connection.commit();cat.close()
     assert check_database(path)[0]==29
-    cat=CatalogRepository(path);assert cat.connection.execute('PRAGMA user_version').fetchone()[0] == 42
+    cat=CatalogRepository(path);assert cat.connection.execute('PRAGMA user_version').fetchone()[0] == 50
     cat.close()
 
 

@@ -5,6 +5,12 @@ import json
 from .storage import StorageError, operation
 
 
+class PendingRecoveryError(StorageError):
+    def __init__(self):
+        super().__init__('Esta venta tiene dinero por recuperar. Revisa la devolución anterior '
+                         'antes de otro reembolso. Registra la recuperación solo si recibiste el dinero.')
+
+
 def migrate_returns(c):
     statements = [
         'CREATE TABLE IF NOT EXISTS return_policy (id INTEGER PRIMARY KEY CHECK(id=1), days INTEGER NOT NULL, percent TEXT NOT NULL)',
@@ -126,12 +132,17 @@ class CustomerReturnsRepository:
                 gross_cents=(full-active[0])*qty//line['remaining'],
                 credit_cents=(credit-active[1])*qty//line['remaining'],
                 vat_cents=(vat_credit-active[2])*qty//line['remaining'],tracked=int(tracked),code=line['code'],name=line['name']))
-        return result
+        state = preview['collection_state']
+        credit = sum(line['credit_cents'] for line in result)
+        refund = max(0, credit - state['collection_pending_cents'])
+        if refund and state['recovery_pending_cents']:
+            raise PendingRecoveryError()
+        return dict(preview=preview, lines=result, credit_cents=credit, refund_cents=refund,
+                    gross_cents=sum(line['gross_cents'] for line in result))
 
     def quote(self,sale_id,selections,returned_on):
         with operation(self.connection):
-            preview=self.preview(sale_id);lines=self._quote(preview,selections,returned_on)
-            return dict(preview=preview,lines=lines,credit_cents=sum(l['credit_cents'] for l in lines),gross_cents=sum(l['gross_cents'] for l in lines))
+            return self._quote(self.preview(sale_id),selections,returned_on)
 
     def create(self,sale_id,selections,returned_on,reason,*,request_id,expected=None):
         if not isinstance(reason,str) or not reason.strip() or len(reason)>2000:raise StorageError('Escribe el motivo de la devolución (hasta 2000 caracteres).')
@@ -144,15 +155,16 @@ class CustomerReturnsRepository:
                 return self.get(old['id'])
             preview=self.preview(sale_id)
             if expected is not None and preview!=expected:raise StorageError('La venta cambió. Cierra y abre la devolución para revisar los datos.')
-            lines=self._quote(preview,selections,returned_on)
+            quote=self._quote(preview,selections,returned_on)
+            lines=quote['lines']
             if preview['receipt'] and returned_on.isoformat()<preview['receipt']['received_on']:
                 raise StorageError('La devolución no puede ser anterior al cobro ya registrado.')
             if preview['receipt']:
                 from .withholding import deducted
                 self.connection.execute('INSERT OR IGNORE INTO sale_collection_amounts VALUES(?,?,?)',(sale_id,preview['sale']['total_cents'],deducted(preview['sale'])))
-            credit=sum(l['credit_cents'] for l in lines);vat=sum(l['vat_cents'] for l in lines)
+            vat=sum(l['vat_cents'] for l in lines)
             key=self.connection.execute('''INSERT INTO customer_returns(sale_id,returned_on,reason,days,percent,credit_cents,vat_cents,refund_cents,request_id,request_payload,created_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?)''',(sale_id,returned_on.isoformat(),reason.strip(),preview['days'],preview['percent'],credit,vat,max(0,credit-preview['collection_state']['collection_pending_cents']),request_id,raw,datetime.now(timezone.utc).isoformat())).lastrowid
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)''',(sale_id,returned_on.isoformat(),reason.strip(),preview['days'],preview['percent'],quote['credit_cents'],vat,quote['refund_cents'],request_id,raw,datetime.now(timezone.utc).isoformat())).lastrowid
             from .inventory_repository import move
             for l in lines:
                 line_id=self.connection.execute('''INSERT INTO customer_return_lines(return_id,sale_line_id,product_id,quantity,disposition,gross_cents,credit_cents,vat_cents,tracked,code,name)
@@ -186,6 +198,9 @@ class CustomerReturnsRepository:
                 if row['refunded_on']==str(paid_on) and row['account_id']==account_id:return row
                 raise StorageError('El reembolso ya fue confirmado y se conserva en el historial.')
             if not row['refund_cents']:raise StorageError('Esta devolución no tiene dinero pendiente de reembolso.')
+            from .customer_return_corrections import recovery_pending
+            if recovery_pending(self.connection, row['sale_id']):
+                raise PendingRecoveryError()
             if not row['returned_on']<=str(paid_on)<=str(date.today()):raise StorageError('Elige una fecha entre la devolución y hoy.')
             from .money_repository import MoneyRepository
             MoneyRepository(self.connection)._account(account_id,False)

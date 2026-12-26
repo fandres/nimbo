@@ -345,7 +345,7 @@ class ReportPanel(QWidget):
             if self.kind=='sales':
                 filters += [('Estado de cobro', self.state.currentText()), ('Vigencia', self.validity.currentText()), ('Retención', self.withholding.currentText())]
                 rows = self.sales.list_sales(SalesFilter(start=start, end=end, account_id=account, received=False if self.state.currentData()=='partial' else self.state.currentData(), query=query, has_withholding=self.withholding.currentData(), cancelled=self.validity.currentData(),partial=True if self.state.currentData()=='partial' else None))
-                html = build_sales_report(rows, filters)
+                html = build_sales_report(rows, filters, fields=self.sales.fields.list())
             elif self.kind=='expenses':
                 filters += [('Estado', self.state.currentText()), ('Vigencia', self.validity.currentText()), ('Categoría', self.category.currentText()), ('Plataforma', self.platform.currentText()), ('Fechas aplicadas a', self.date_basis.currentText())]
                 rows = self.expenses.list_movements(ExpenseFilter(start=start, end=end, account_id=account, category_key=self.category.currentData(), paid=self.state.currentData(), query=query, cancelled=self.validity.currentData(), method_id=self.platform.currentData(), date_basis=self.date_basis.currentData()))

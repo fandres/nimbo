@@ -1,5 +1,6 @@
 """Inventario por modelo: apertura explícita y movimientos dentro de la transacción."""
 from collections import defaultdict
+from uuid import uuid4
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
@@ -38,21 +39,38 @@ def cancel_sale(connection, sale_id):
     for row in rows:move(connection,row['product_id'],-row['delta'],f'cancel:{sale_id}','cancellation',f'Anulación de venta #{sale_id}')
 
 
-def receipt_in(connection, receipt_id):
+def receipt_in(connection, receipt_id, *, restoring=False):
     if not inventory_state(connection)['initialized']:return
+    key = f'receipt:{receipt_id}'
+    if restoring and connection.execute('SELECT 1 FROM inventory_movements WHERE operation_key=?', (key,)).fetchone():
+        key += ':' + uuid4().hex
+    reason = 'Restauración de recepción' if restoring else 'Recepción'
     for row in connection.execute('SELECT product_id,SUM(quantity) AS qty FROM receipt_lines WHERE receipt_id=? GROUP BY product_id',(receipt_id,)).fetchall():
-        move(connection,row['product_id'],row['qty'],f'receipt:{receipt_id}','receipt',f'Recepción #{receipt_id}')
+        move(connection,row['product_id'],row['qty'],key,'receipt',f'{reason} #{receipt_id}')
 
 
-def reverse_receipt(connection, receipt_id):
+def receipt_reversal_block(connection, receipt_id):
     if not inventory_state(connection)['initialized']:return
     if connection.execute('SELECT 1 FROM inventory_baseline_receipts WHERE receipt_id=?',(receipt_id,)).fetchone():
-        raise StorageError('Esta recepción forma parte del inventario inicial confirmado. Corrige las existencias mediante un ajuste con motivo desde Inventario.')
+        return 'Esta recepción forma parte del inventario inicial confirmado. Corrige las existencias mediante un ajuste con motivo desde Inventario.'
     from .fifo_repository import receipt_has_sales
-    if receipt_has_sales(connection, receipt_id):
-        raise StorageError('Esta recepción respalda ventas o salidas de inventario vigentes. Corrige o anula esos registros antes de deshacer la recepción.')
+    if receipt_has_sales(connection, receipt_id, require_full_lot=True):
+        return (f'La recepción #{receipt_id} respalda ventas, salidas o ajustes de inventario. '
+                'Revisa el historial en Inventario. Las unidades de otra compra no pueden sustituir las de esta recepción.')
+
+
+def reverse_receipt(connection, receipt_id, *, trash=False):
+    if not inventory_state(connection)['initialized']:return
+    reason = receipt_reversal_block(connection, receipt_id)
+    if reason:
+        raise StorageError(reason)
     rows=connection.execute('SELECT product_id,delta FROM inventory_movements WHERE operation_key=?',(f'receipt:{receipt_id}',)).fetchall()
-    for row in rows:move(connection,row['product_id'],-row['delta'],f'reverse:{receipt_id}','reversal',f'Reversión de recepción #{receipt_id}')
+    key = f'reverse:{receipt_id}'
+    if trash:
+        key += ':' + uuid4().hex
+    reason = 'Compra en papelera · recepción' if trash else 'Reversión de recepción'
+    for row in rows:
+        move(connection,row['product_id'],-row['delta'],key,'reversal',f'{reason} #{receipt_id}')
 
 
 class InventoryRepository:

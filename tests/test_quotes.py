@@ -137,9 +137,9 @@ def test_quote_migration_and_restored_link(ctx, proposal, tmp_path):
     repo = QuotesRepository(migrated.connection)
     q = repo.save(draft)
     sale = repo.convert(q['id'], 1, method, 1)
-    create_backup(migrated.connection, tmp_path / 'copy.zip', {})
+    create_backup(migrated.connection, tmp_path / 'copy.nimbo', {}, password='prueba de respaldo')
     migrated.close()
-    unpack_backup(tmp_path / 'copy.zip', tmp_path / 'restored')
+    unpack_backup(tmp_path / 'copy.nimbo', tmp_path / 'restored', password='prueba de respaldo')
     restored = CatalogRepository(tmp_path / 'restored' / 'catalog.sqlite3')
     try:
         loaded = QuotesRepository(restored.connection).get(q['id'])
@@ -161,7 +161,7 @@ def test_quotes_tab_single_click_and_filter_isolation(qtbot, ctx, proposal, pref
     qtbot.addWidget(page)
     page.search.setText('Otro cliente')
     page.show()
-    page.tabs.setCurrentIndex(2)
+    page.tabs.setCurrentIndex(page.quotes_tab)
     tab = page.quotes
     assert not page.sales_filters.isVisible() and tab.isVisible()
     assert not tab.convert.isEnabled()
@@ -305,7 +305,7 @@ def test_conversion_checks_settings_and_opens_linked_sale(qtbot, ctx, proposal, 
     prefs.set_require_sale_identification(True)
     page = SalesPage(cat, SettingsRepository(cat.connection), SalesRepository(cat.connection), preferences=prefs)
     qtbot.addWidget(page)
-    page.tabs.setCurrentIndex(2)
+    page.tabs.setCurrentIndex(page.quotes_tab)
     page.show()
     tab = page.quotes
     tab.table.selectRow(0)
@@ -347,10 +347,10 @@ def test_quote_design_upgrade_from_38_and_backup(ctx, proposal, tmp_path):
                                   photo=b'photo', additional_notes='Más datos'),
                           key=original['id'], revision=1)
         assert 'photo' not in repo.list_quotes()[0]
-        create_backup(upgraded.connection, tmp_path / 'copy.zip', {})
+        create_backup(upgraded.connection, tmp_path / 'copy.nimbo', {}, password='prueba de respaldo')
     finally:
         upgraded.close()
-    unpack_backup(tmp_path / 'copy.zip', tmp_path / 'restored')
+    unpack_backup(tmp_path / 'copy.nimbo', tmp_path / 'restored', password='prueba de respaldo')
     restored = CatalogRepository(tmp_path / 'restored' / 'catalog.sqlite3')
     try:
         repo = QuotesRepository(restored.connection)
@@ -376,7 +376,7 @@ def test_quote_paper_defaults_to_letter_when_upgrading_39(ctx, proposal, tmp_pat
     try:
         design = QuotesRepository(upgraded.connection).design()
         assert design == previous and design.paper_size == 'Letter'
-        assert check_database(path)[0] == 42
+        assert check_database(path)[0] == 50
     finally:
         upgraded.close()
 

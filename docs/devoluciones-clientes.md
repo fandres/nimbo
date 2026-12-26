@@ -2,7 +2,7 @@
 
 ## Configurar las condiciones
 
-En **Configuración → Ventas y compras → Ventas**, guarda el plazo para aceptar una devolución y el porcentaje que se devuelve. Los valores iniciales son **7 días desde la venta** y **80 %**. El plazo incluye la fecha límite indicada en el formulario; no es el plazo para pagar el reembolso.
+En **Configuración → Ventas → General**, guarda el plazo para aceptar una devolución y el porcentaje que se devuelve. Los valores iniciales son **7 días desde la venta** y **80 %**. El plazo incluye la fecha límite indicada en el formulario; no es el plazo para pagar el reembolso.
 
 Cada venta nueva conserva la política vigente al registrarla. Los cambios de configuración solo afectan ventas nuevas. Para una venta anterior sin política, se pide confirmar expresamente la aplicación de las condiciones actuales; no se asignan silenciosamente.
 
@@ -35,12 +35,20 @@ El dinero solo disminuye cuando se confirma el reembolso. El depósito original 
 
 ## Corregir una devolución
 
-En **Ventas → Devoluciones**, selecciona el registro y pulsa **Anular devolución**. Indica fecha y motivo; se conservan el registro original y la anulación. Después puedes registrar una devolución nueva con los datos correctos, respetando el plazo de la venta.
+En **Ventas → Devoluciones**, selecciona el registro y pulsa **Anular devolución**. Indica fecha y motivo; se conservan el registro original y la anulación. Puedes corregir la devolución dentro del plazo de la venta. Si ya pagaste el reembolso, revisa primero el dinero por recuperar.
 
 - Las unidades disponibles que había reintegrado la devolución salen nuevamente del inventario. Si esas unidades ya se vendieron o utilizaron, se bloquea la anulación aunque existan otras del mismo modelo. Las unidades dañadas no cambian el disponible.
 - Si el reembolso todavía no se pagó, se cancela ese pendiente.
 - Si ya se devolvió dinero, queda **Por recuperar**. También ocurre cuando se cobró una venta con un descuento por devolución y después se anula esa devolución.
 - Cuando realmente vuelva el dinero, selecciona **Registrar recuperación** e indica fecha y cuenta. La recuperación es por el importe completo; no admite abonos parciales en esta etapa. Anular no ingresa dinero automáticamente.
 - Ventas e Inicio muestran el pendiente y permiten abrir su recuperación. El historial y el PDF conservan motivo, fechas, reembolso original y recuperación. Rentabilidad registra la compensación en la fecha de anulación.
+
+### Si hay dinero por recuperar
+
+Mientras una venta tenga dinero por recuperar, Nimbo bloquea cualquier devolución que genere otro reembolso para esa venta. También bloquea la confirmación de sus reembolsos pendientes. Puedes seguir registrando devoluciones que solo reduzcan el saldo por cobrar y trabajar con otras ventas.
+
+Pulsa **Ver dinero por recuperar** en el formulario o abre **Ventas → Devoluciones → Dinero por recuperar**. Comprueba la venta y la cuenta. Usa **Registrar recuperación** únicamente cuando el dinero haya vuelto. Al cerrar la lista, el formulario conserva el motivo y las cantidades. Revisa el importe antes de guardar.
+
+Al anular una devolución, las unidades vuelven a su posición original en el cálculo del costo de la venta. Así, corregir una devolución conserva el costo que tendría si se hubiera ingresado correctamente desde el principio.
 
 Una venta con historial de devoluciones sigue protegida frente a cambios financieros, anulación y eliminación. Sus cobros pendientes y pagos de envío se registran por sus acciones específicas.

@@ -108,8 +108,8 @@ def test_outflow_backup_documents_and_schema30_migration(ctx,tmp_path):
     source=tmp_path/'proof.pdf';source.write_bytes(b'%PDF-demo')
     doc=AttachmentsRepository(cat.connection).add('inventory_outflow',row['id'],source)
     assert '/Inventario/' in doc['relative_path']
-    create_backup(cat.connection,tmp_path/'backup.zip',{})
-    dest=tmp_path/'restored';unpack_backup(tmp_path/'backup.zip',dest)
+    create_backup(cat.connection,tmp_path/'backup.nimbo',{}, password='prueba de respaldo')
+    dest=tmp_path/'restored';unpack_backup(tmp_path/'backup.nimbo',dest, password='prueba de respaldo')
     copy=CatalogRepository(dest/'catalog.sqlite3')
     try:
         assert OutflowsRepository(copy.connection).get(row['id'])['quantity']==2

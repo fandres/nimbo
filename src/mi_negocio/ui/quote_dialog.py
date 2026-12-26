@@ -1,5 +1,5 @@
 """Edición de propuestas. El inventario se comprueba al convertir la cotización."""
-from PySide6.QtCore import QDate, Qt, QTimer
+from PySide6.QtCore import QDate, Qt, QSignalBlocker, QTimer
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFrame,
                                QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QPlainTextEdit,
                                QPushButton, QScrollArea, QTableWidget, QTableWidgetItem,
@@ -25,6 +25,7 @@ class QuoteDialog(QDialog):
     def __init__(self, catalog, quotes, preferences, parent=None, quote=None):
         super().__init__(parent)
         self.quotes = quotes
+        self.catalog = catalog
         self.preferences = preferences
         self.quote = quote or {}
         self.saved_id = None
@@ -161,6 +162,9 @@ class QuoteDialog(QDialog):
             texts.addWidget(field, 1, col)
             texts.setColumnStretch(col, 1)
         self.photo = ImageField('foto', self.quote.get('photo'), 1100, compact=True)
+        self.auto_photo = not self.photo.data
+        self.photo.setToolTip('Se propone la primera foto disponible del catálogo. Puedes cambiarla o quitarla para esta cotización.')
+        self.photo.changed.connect(self.manual_photo)
         texts.addWidget(note('Foto del producto', 'fieldHeading'), 0, 2)
         texts.addWidget(self.photo, 1, 2)
         options.addLayout(texts)
@@ -215,6 +219,7 @@ class QuoteDialog(QDialog):
             return
         self.error.hide()
         self.insert_item(product.id, 1, product.price_cop_cents, self.product.itemText(index))
+        self.update_catalog_photo()
         self.product.setCurrentIndex(0)
         self.product.clearEditText()
         self.product.setFocus()
@@ -245,7 +250,24 @@ class QuoteDialog(QDialog):
 
     def remove_item(self, item):
         self.table.removeRow(item.row())
+        self.update_catalog_photo()
         self.recalculate()
+
+    def manual_photo(self):
+        self.auto_photo = False
+
+    def update_catalog_photo(self):
+        if not self.auto_photo:
+            return
+        keys = [self.table.item(i, 0).data(Qt.UserRole) for i in range(self.table.rowCount())]
+        try:
+            photos = self.catalog.photos(keys)
+        except StorageError as error:
+            self.error.setText(str(error))
+            self.error.show()
+            photos = {}
+        with QSignalBlocker(self.photo):
+            self.photo.set_image(next((photos[key] for key in keys if key in photos), None))
 
     def line_inputs(self):
         return tuple(SaleLineInput(self.table.item(i, 0).data(Qt.UserRole),

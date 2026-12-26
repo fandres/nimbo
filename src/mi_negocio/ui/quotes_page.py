@@ -346,12 +346,22 @@ class QuotesPage(QWidget):
         q = self.selected()
         if not q or not self.convert.isEnabled():
             return
+        from ..custom_fields import CustomFields
+        from .custom_fields import ValuesDialog
+        fields = [f for f in CustomFields(self.repo.connection, 'sales').list() if f.on_form]
+        custom = {}
+        if fields:
+            dialog = ValuesDialog(self, fields)
+            if not dialog.exec():
+                return
+            custom = dialog.values
         self.convert.setEnabled(False)
         try:
             sale = self.repo.convert(q['id'], q['revision'], self.method.currentData(),
                                      self.account.currentData(),
                                      payment_mode=self.payment_mode.currentData(),
                                      initial_payment_cents=self.payment_amount(),
+                                     custom_values=custom,
                                      require_identification=self.preferences.require_sale_identification())
         except (StorageError, ValidationError) as exc:
             mode = self.payment_mode.currentIndex()

@@ -86,7 +86,7 @@ def test_settings_save_and_open_profit_report_for_missing_costs(qtbot, ctx, pref
     window.navigate('settings')
     page = window.settings_page
     editor = page.monthly_goals
-    page.sections['General'].setCurrentWidget(editor)
+    page.navigate('Metas mensuales')
     for toggle in editor.enabled_goals.values():
         toggle.click()
     assert page.backup_page.has_unsaved_changes()

@@ -123,7 +123,8 @@ def test_demo_includes_payment_dates_and_restock(tmp_path):
 
 def test_welcome_restore_uses_validated_archive_and_rejects_invalid(fresh, tmp_path, monkeypatch):
     dialog, repo, prefs = fresh
-    archive = tmp_path / 'copy.zip'
+    archive = tmp_path / 'copy.nimbo'
+    monkeypatch.setattr('mi_negocio.ui.backup_page.ask_password', lambda *a, **kw: 'prueba de respaldo')
     archive.write_bytes(b'broken')
     monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *a: (str(archive), ''))
     monkeypatch.setattr(QMessageBox, 'question', lambda *a: QMessageBox.Yes)
@@ -131,7 +132,7 @@ def test_welcome_restore_uses_validated_archive_and_rejects_invalid(fresh, tmp_p
     assert dialog.isVisible() and dialog.error.text()
     archive.unlink()
     other = CatalogRepository(tmp_path / 'original' / 'catalog.sqlite3')
-    create_backup(other.connection, archive, {'business/name': 'Restaurado'})
+    create_backup(other.connection, archive, {'business/name': 'Restaurado'}, password='prueba de respaldo')
     other.close()
     dialog.restore.click()
     assert dialog.restore_pending and dialog.result() == dialog.DialogCode.Accepted
@@ -185,10 +186,9 @@ def test_existing_business_opens_example_from_settings_without_sharing_files(qtb
         demo = QApplication.activeModalWidget()
         if isinstance(demo, DemoDialog):
             settings = demo.window_content.settings_page
-            tabs = settings.sections['General']
             observations.append((settings.business.name.text(),
                                  settings.monthly_purchases.isChecked(),
-                                 tabs.isTabVisible(tabs.indexOf(settings.backup_page)),
+                                 not settings.buttons['Copias de seguridad'].isHidden(),
                                  settings.business.logo_path.is_relative_to(tmp_path / 'Demostracion')))
             demo.leave.click()
 

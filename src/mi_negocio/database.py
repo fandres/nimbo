@@ -8,7 +8,7 @@ from .expenses_schema import migrate_expenses
 from .money_schema import migrate_money
 
 
-SCHEMA_VERSION = 42
+SCHEMA_VERSION = 50
 
 
 def backup_database(connection, path):
@@ -239,6 +239,44 @@ def open_database(path: Path):
                 if connection.execute("PRAGMA user_version").fetchone()[0] == 41:
                     from .discounts import migrate_discounts
                     migrate_discounts(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 42:
+                    from .sale_editing import migrate
+                    migrate(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 43:
+                    from .custom_fields import migrate as migrate_fields
+                    migrate_fields(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 44:
+                    from .sale_trash import migrate as migrate_trash
+                    migrate_trash(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 45:
+                    from .operation_trash import migrate as migrate_operations
+                    migrate_operations(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 46:
+                    if 'internal_note' not in {r[1] for r in connection.execute('PRAGMA table_info(sales)')}:
+                        connection.execute("ALTER TABLE sales ADD COLUMN internal_note TEXT NOT NULL DEFAULT ''")
+                    connection.execute('PRAGMA user_version=47')
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 47:
+                    if 'internal_note' not in {r[1] for r in connection.execute('PRAGMA table_info(purchases)')}:
+                        connection.execute("ALTER TABLE purchases ADD COLUMN internal_note TEXT NOT NULL DEFAULT ''")
+                    connection.execute('''CREATE TABLE IF NOT EXISTS purchase_edit_policy(
+                        id INTEGER PRIMARY KEY CHECK(id=1),
+                        mode TEXT NOT NULL CHECK(mode IN ('end_day','hours24','days')),
+                        days INTEGER NOT NULL CHECK(days BETWEEN 1 AND 365))''')
+                    connection.execute("INSERT OR IGNORE INTO purchase_edit_policy VALUES(1,'end_day',2)")
+                    connection.execute('PRAGMA user_version=48')
+                if connection.execute('PRAGMA user_version').fetchone()[0] in (48, 49):
+                    from .operation_templates import migrate as migrate_templates
+                    migrate_templates(connection)
+        if version >= 46:
+            from .operation_trash import now, purge as purge_operations
+            if connection.execute("SELECT 1 FROM operation_trash WHERE expires_at<=? LIMIT 1", (now(),)).fetchone():
+                with connection:
+                    purge_operations(connection)
+        if version >= 45:
+            from .sale_trash import now, purge
+            if connection.execute("SELECT 1 FROM sale_trash WHERE expires_at<=? LIMIT 1", (now(),)).fetchone():
+                with connection:
+                    purge(connection)
         connection.execute('SELECT id,code FROM products LIMIT 0')
         return connection
     except (OSError, sqlite3.Error, StorageError) as error:

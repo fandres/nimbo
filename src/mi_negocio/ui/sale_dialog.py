@@ -17,6 +17,8 @@ from ..storage import FieldError, StorageError
 from .style import STYLE,format_cop
 from .sale_due_date import DueDateField
 from .sale_summary import SaleSummary
+from .sale_note import SaleNoteDialog
+from .internal_note import show_note_status
 from .customer_receipt import export_receipt, preview_receipt
 from .preferences import DisplayPreferences
 from .sales_widgets import note,amount,date_edit,account_combo,cents_text,error_text,ToggleSwitch,SelectAllEdit,shipping_method_combo
@@ -36,7 +38,15 @@ class SaleDialog(QDialog):
         self.state_touched=self.commission_touched=False;self.saved_id=None
         self.setWindowTitle('Nueva venta');self.setModal(True);self.resize(1440,900);self.setMinimumSize(760,460);self.setStyleSheet(STYLE)
         root=QVBoxLayout(self);root.setContentsMargins(24,18,24,18);root.setSpacing(16)
-        root.addWidget(note('Nueva venta','heading'))
+        header = QHBoxLayout()
+        header.addWidget(note('Nueva venta','heading'), 1)
+        self.internal_note = ''
+        self.note_button = QPushButton()
+        self.note_button.setObjectName('secondaryAction')
+        header.addWidget(self.note_button)
+        show_note_status(self.note_button, self.internal_note)
+        self.note_button.clicked.connect(self.edit_note)
+        root.addLayout(header)
         self.columns=QHBoxLayout();self.columns.setSpacing(18);root.addLayout(self.columns,1)
         self.scroll=QScrollArea();self.scroll.setWidgetResizable(True);self.scroll.setFrameShape(QFrame.NoFrame)
         body=QWidget();body.setObjectName('saleBody');self.scroll.setWidget(body)
@@ -126,6 +136,27 @@ class SaleDialog(QDialog):
         delivery_outer.addWidget(self.delivery_body);self.delivery_body.hide();self.delivery_toggle.toggled.connect(self.delivery_body.setVisible)
         self.delivery_toggle.toggled.connect(lambda opened:self.delivery_toggle.setText('Factura y envío · opcional  '+('▴' if opened else '▾')))
         self.delivery_toggle.setChecked(True)
+        from .custom_fields import ValuesForm
+        fields = [f for f in sales.fields.list() if f.on_form]
+        self.custom_form = ValuesForm(fields)
+        if fields:
+            _, custom = card('', left)
+            self.custom_toggle = QPushButton('Información adicional ▾')
+            self.custom_toggle.setObjectName('quietAction')
+            self.custom_toggle.setStyleSheet(self.delivery_toggle.styleSheet())
+            for control in self.custom_form.inputs.values():
+                control._validation_reveal = lambda: self.custom_toggle.setChecked(True)
+            self.custom_toggle.setCheckable(True)
+            custom.addWidget(self.custom_toggle)
+            custom.addWidget(self.custom_form)
+            self.custom_form.hide()
+            self.custom_toggle.toggled.connect(self.custom_form.setVisible)
+            self.custom_toggle.toggled.connect(lambda opened: self.custom_toggle.setText(
+                'Información adicional ' + ('▴' if opened else '▾')))
+            self.custom_toggle.setChecked(any(f.required for f in fields) or len(fields) <= 2)
+            if self.custom_toggle.isChecked():
+                self.delivery_toggle.setChecked(False)
+                self.table.setFixedHeight(72)
         left.addStretch()
         self.payment_card,payment=card('Pago',right)
         self.methods_box=QWidget();self.methods_layout=QGridLayout(self.methods_box);self.methods_layout.setContentsMargins(0,0,0,0);self.methods_layout.setSpacing(5)
@@ -290,6 +321,47 @@ class SaleDialog(QDialog):
         for widget in (self.shipping_charged,self.shipping_cost):widget.textChanged.connect(self.recalculate)
         self.shipping_paid.toggled.connect(self.shipping_state);self.shipping_account.currentIndexChanged.connect(self.shipping_state);self.shipping_method.currentIndexChanged.connect(self.shipping_state)
         self.reload_options();self.payment_state();self.shipping_state()
+
+    def apply_template(self, data):
+        if any(line['product_id'] not in self.products for line in data['lines']):
+            raise StorageError('Hay productos inactivos en la plantilla. Edítala y reemplázalos para continuar.')
+        if 'vat_enabled' in data:
+            self.vat.set_values(data['vat_enabled'], data['vat_rate'], data['vat_included'])
+        self.lines = [SaleLineInput(line['product_id'], line['quantity'],
+                                   self.products[line['product_id']].price_cop_cents
+                                   if data['catalog_prices'] else line['unit_price_cents'])
+                      for line in data['lines']]
+        self.render_lines()
+        if data['shipping_enabled']:
+            self.delivery_toggle.setChecked(True)
+            self.shipping.setChecked(True)
+            self.shipping_charged.setText(cents_text(data['shipping_charged_cents']))
+            self.shipping_cost.setText(cents_text(data['shipping_cost_cents']))
+            self.shipping_cost_manual = True
+        discount = data['discount_bps'] or data['discount_fixed_cents']
+        if discount:
+            self.discount.kind.setCurrentIndex(1 if data['discount_fixed_cents'] else 0)
+            self.discount.set_active(True)
+            self.discount.value.setText(cents_text(discount))
+        self.state_touched = True
+        method = data['method_id']
+        if method in self.method_buttons:
+            self.method_buttons[method].click()
+        elif method in self.extra_methods:
+            self.more.setChecked(True)
+            self.extra_method.setCurrentIndex(self.extra_method.findData(method))
+        if data['account_id'] is not None:
+            self.account.setCurrentIndex(max(0, self.account.findData(data['account_id'])))
+        self.recalculate()
+        if (method and not self.selected_method) or (data['account_id'] and not self.account.currentData()):
+            self.show_error('Revisa la forma de pago y la cuenta. Una opción de la plantilla ya no está disponible.')
+        self.customer.setFocus()
+
+    def edit_note(self):
+        dialog = SaleNoteDialog(self, draft=self.internal_note)
+        if dialog.exec():
+            self.internal_note = dialog.text
+            show_note_status(self.note_button, self.internal_note)
 
     def show_error(self, text):
         self.error.setText(text)
@@ -718,7 +790,7 @@ class SaleDialog(QDialog):
                 issues.append((self.commission,'La comisión supera el total de la venta.'))
         return check(self,issues,self.error)
 
-    def preview_document(self, draft, totals, receipt, initial_payment):
+    def preview_document(self, draft, totals, receipt, initial_payment, custom_values=None):
         received = (initial_payment if initial_payment is not None else totals.total_cents) if receipt else 0
         sale = dict(id=None, sold_on=draft.sold_on.isoformat(), invoice_ref=draft.invoice_ref.strip(),
                     customer_name=draft.customer_name.strip(),
@@ -732,6 +804,7 @@ class SaleDialog(QDialog):
                     pending_cents=totals.total_cents - received,
                     due_on=draft.due_on.isoformat() if draft.due_on else None,
                     payments=[dict(method_name=self.selected_method.name)] if receipt else [])
+        sale['custom_values'] = custom_values or {}
         preview_receipt(self, self.sales, self.preferences, sale)
 
     def persist(self, *, preview=False):
@@ -739,6 +812,9 @@ class SaleDialog(QDialog):
         self.save.setEnabled(False)
         try:
             if not self.validate_fields():return
+            custom_values = self.custom_form.validated(self, self.error)
+            if custom_values is None:
+                return
             totals = self.totals()
             draft=SaleDraft(self.sold_on.date().toPython(),self.invoice.text(),tuple(self.lines),self.selected_method.id,self.account.currentData(),self.shipping.isChecked(),money(self.shipping_charged.text()) if self.shipping.isChecked() else 0,money(self.shipping_cost.text()) if self.shipping.isChecked() else 0,due_on=None if self.due.isHidden() else self.due.value(),customer_name=self.customer.text(),carrier_id=self.carrier.currentData() if self.shipping.isChecked() else None,destination_city=self.city.text() if self.shipping.isChecked() else "",has_withholding=self.withholding.isChecked(),tracking_number=self.tracking.text() if self.shipping.isChecked() else "",customer_identification=self.customer_identification.text(),customer_email=self.customer_email.text(),customer_alias=self.customer_alias.text(),customer_phone=self.customer_phone.text(),**self.vat.values(),**self.discount.values(),commission_override=self._fee(totals.total_cents) if self.adjust_fee.isChecked() else None)
             receipt=ReceiptInput(self.receipt_date.date().toPython(),self.account.currentData(),money(self.commission.text())) if self.received.isChecked() else None
@@ -746,9 +822,9 @@ class SaleDialog(QDialog):
             initial_payment = (money(self.initial_payment.text())
                                if receipt and self.receipt_mode.currentData() == 'partial' else None)
             if preview:
-                self.preview_document(draft, totals, receipt, initial_payment)
+                self.preview_document(draft, totals, receipt, initial_payment, custom_values)
                 return
-            result=self.sales.create(draft,request_id=self.request_id,expected_method=self.selected_method,receipt=receipt,shipping_payment=shipping,contact_id=self.contact_picker.selected_id,initial_payment_cents=initial_payment)
+            result=self.sales.create(draft,request_id=self.request_id,expected_method=self.selected_method,receipt=receipt,shipping_payment=shipping,contact_id=self.contact_picker.selected_id,initial_payment_cents=initial_payment,custom_values=custom_values,internal_note=self.internal_note)
             self.saved_id=result['id'];self.saved.emit(self.saved_id)
             if self.sale_pdf.isChecked():
                 export_receipt(self, self.sales, self.preferences, self.saved_id)

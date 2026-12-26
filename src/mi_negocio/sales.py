@@ -123,6 +123,7 @@ class SalesFilter:
     vat_enabled: bool | None = None
     partial: bool | None = None
     aging: str | None = None
+    custom_key: str | None = None
 
 
 def calculate_totals(lines, shipping_charged_cents, shipping_cost_cents, rate_percent, fixed_cents, *,

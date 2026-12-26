@@ -48,8 +48,7 @@ class DemoDialog(QDialog):
         settings = self.window_content.settings_page
         settings.business.open_demo.hide()
         # Una demo no debe generar respaldos que puedan confundirse con los reales.
-        general = settings.sections['General']
-        general.setTabVisible(general.indexOf(settings.backup_page), False)
+        settings.set_demo_mode()
         layout.addWidget(self.window_content)
         self.resize(self.window_content.size())
 

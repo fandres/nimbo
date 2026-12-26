@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
 
 from ..backup_archive import BackupError
 from ..backup_preferences import BackupPreferences
-from ..backup_restore import prepare_restore
 from ..branding import app_icon
 from ..inventory_repository import InventoryRepository
 from ..money_repository import MoneyRepository
@@ -16,7 +15,7 @@ from ..monthly_expenses import MonthlyExpenses
 from ..sales import Account, money
 from ..settings_repository import SettingsRepository
 from ..storage import StorageError, operation
-from .backup_page import confirm_restore, inspect_backup
+from .backup_page import FILTER, review_backup
 from .business_settings import read_logo, save_logo
 from .card_button import CardButton
 from .demo_window import open_demo
@@ -91,7 +90,7 @@ class WelcomeDialog(QDialog):
                             'home', '#315fda', '#eaf0ff')
         self.demo = option('Probar la papelería de ejemplo', 'Explora seis meses de actividad con datos ficticios.',
                            'reports', '#137854', '#e1f6ec')
-        self.restore = option('Restaurar una copia de seguridad', 'Recupera tu negocio desde un archivo ZIP de Nimbo.',
+        self.restore = option('Restaurar una copia de seguridad', 'Abre un respaldo cifrado de Nimbo o un ZIP anterior.',
                               'inventory', '#7040b0', '#f0eafa')
         for button in (self.start, self.demo, self.restore):
             box.addWidget(button)
@@ -267,13 +266,12 @@ class WelcomeDialog(QDialog):
             self.show_error(error)
 
     def restore_backup(self):
-        path, _ = QFileDialog.getOpenFileName(self, 'Restaurar respaldo completo', '', 'Respaldo Nimbo (*.zip)')
+        path, _ = QFileDialog.getOpenFileName(self, 'Restaurar respaldo completo', '', FILTER)
         if not path:
             return
         try:
-            if confirm_restore(self, inspect_backup(path), welcome=True):
-                preferences = BackupPreferences(self.preferences.settings)
-                prepare_restore(self.connection, path, preferences.export())
+            preferences = BackupPreferences(self.preferences.settings)
+            if review_backup(self, path, self.connection, preferences, welcome=True):
                 self.restore_pending = True
                 self.accept()
         except (BackupError, OSError) as error:

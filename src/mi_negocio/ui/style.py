@@ -105,6 +105,9 @@ QFrame#netSummary { background: #eaf5ef; border: 1px solid #d3e7dc; border-radiu
 QLabel#summaryAmount { color: @dark; font-weight: 700; font-size: 16px; }
 QFrame#saleSection { background: white; border: 1px solid #dfe6f1; border-radius: 14px; }
 QPushButton#secondaryAction { background: @soft; color: @primary; border: 1px solid #b9ccf6; }
+QPushButton#deleteOperation:enabled { color: white; background: #b42336; border: 1px solid #b42336; }
+QPushButton#deleteOperation:enabled:hover { background: #941b2b; border-color: #941b2b; }
+QPushButton#cancelOperation:enabled { color: #915000; background: #fff6e4; border: 1px solid #efd4a4; }
 QPushButton#removeAction { color: #ad3543; background: #fff4f4; border: 1px solid #efd4d7; }
 QPushButton#removeAction:disabled { color: #97a2b3; background: #f7f9fc; border-color: #e7ecf2; }
 QPushButton#catalogEdit { background: @soft; color: @primary; border-color: #b9ccf6; }
@@ -204,3 +207,27 @@ DISABLED_BUTTON_STYLE = ',\n'.join(['QPushButton:disabled']+
 QPushButton:disabled QLabel { color: #8b94a1; }
 '''
 STYLE += DISABLED_BUTTON_STYLE
+
+STYLE += '''
+QWidget#settingsPage QWidget#settingsEditor { background: transparent; }
+QLabel#settingGroup { color: #60728d; font-size: 11px; font-weight: 700; padding: 5px 9px 3px; }
+QPushButton#settingCategory, QPushButton#settingSection {
+    border: 1px solid transparent; background: transparent; padding: 1px 8px;
+    text-align: left; font-weight: 500;
+}
+QPushButton#settingSection { padding: 5px 10px; text-align: center; }
+QPushButton#settingResult { text-align: left; padding: 8px 14px; }
+QPushButton#settingCategory:hover, QPushButton#settingSection:hover,
+QPushButton#settingResult:hover { background: #f3f6ff; }
+QPushButton#settingCategory:checked, QPushButton#settingSection:checked {
+    background: #eaf0ff; color: #244dc0; font-weight: 700;
+}
+QPushButton#settingCategory:focus, QPushButton#settingSection:focus,
+QPushButton#settingResult:focus { border: 1px solid #537be3; }
+QWidget#settingsPage QWidget[settingMatch="true"] { background: #eaf0ff; border: 1px solid #537be3; border-radius: 6px; }
+QWidget#settingsPage QHeaderView::section { padding: 6px 4px; }
+QWidget#settingsPage QTableWidget::item { padding: 4px; }
+QWidget#settingsPage QListWidget { background: white; border: 1px solid #e1e7f0; border-radius: 8px; }
+QWidget#settingsPage QListWidget::item { padding: 4px; }
+QWidget#settingsPage QDoubleSpinBox { background: white; border: 1px solid #d7dfe9; border-radius: 7px; padding: 5px 8px; min-height: 20px; }
+'''

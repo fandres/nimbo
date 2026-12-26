@@ -228,7 +228,7 @@ class QuotesRepository:
             return self.get(key)
 
     def convert(self, key, revision, method, account_id, *, require_identification=False,
-                payment_mode='pending', initial_payment_cents=None):
+                payment_mode='pending', initial_payment_cents=None, custom_values=None):
         """La venta, su cobro inicial y el vínculo se confirman o revierten juntos."""
         with operation(self.connection):
             quote = self._open(key, revision)
@@ -252,7 +252,7 @@ class QuotesRepository:
             receipt = ReceiptInput(draft.sold_on, account_id, commission_cents=None) if paid else None
             sale = SalesRepository(self.connection).create(
                 draft, request_id=f'quote:{key}', expected_method=method, contact_id=quote['contact_id'],
-                receipt=receipt, initial_payment_cents=initial_payment_cents)
+                receipt=receipt, initial_payment_cents=initial_payment_cents, custom_values=custom_values)
             if sale['total_cents'] != quote['total_cents']:
                 raise StorageError('El total cambió. Revisa los precios y el IVA de la cotización.')
             self.connection.execute('UPDATE quotes SET sale_id=?,revision=revision+1 WHERE id=?',

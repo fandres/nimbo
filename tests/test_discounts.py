@@ -219,10 +219,10 @@ def test_upgrade_from_41_and_backup(ctx, tmp_path):
         sales = SalesRepository(upgraded.connection)
         assert sales.create(draft, request_id='old', expected_method=method) == original
         saved = sales.create(replace(draft, discount_bps=1500), request_id='new', expected_method=method)
-        create_backup(upgraded.connection, tmp_path / 'copy.zip', {})
+        create_backup(upgraded.connection, tmp_path / 'copy.nimbo', {}, password='prueba de respaldo')
     finally:
         upgraded.close()
-    unpack_backup(tmp_path / 'copy.zip', tmp_path / 'restored')
+    unpack_backup(tmp_path / 'copy.nimbo', tmp_path / 'restored', password='prueba de respaldo')
     restored = CatalogRepository(tmp_path / 'restored' / 'catalog.sqlite3')
     try:
         assert SalesRepository(restored.connection).get(saved['id']) == saved

@@ -39,7 +39,7 @@ def test_minimum_backup_and_in_transit(ctx,tmp_path):
     cat,p,s,inv=ctx;start(inv);inv.set_minimum(p.id,5)
     PurchasesRepository(cat.connection).create(PurchaseDraft(date.today(),'Proveedor','',(PurchaseLineInput(p.id,10,100),)),request_id='transit')
     assert inv.low_stock()[0]['in_transit']==10
-    create_backup(cat.connection,tmp_path/'b.zip',{});unpack_backup(tmp_path/'b.zip',tmp_path/'restored')
+    create_backup(cat.connection,tmp_path/'b.nimbo',{}, password='prueba de respaldo');unpack_backup(tmp_path/'b.nimbo',tmp_path/'restored', password='prueba de respaldo')
     restored=CatalogRepository(tmp_path/'restored/catalog.sqlite3')
     try:assert InventoryRepository(restored.connection).low_stock()[0]['minimum_quantity']==5
     finally:restored.close()

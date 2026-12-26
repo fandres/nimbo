@@ -28,7 +28,7 @@ class PurchaseCostRulesEditor(QWidget):
         row.addWidget(self.scope); row.addWidget(self.target, 1); root.addLayout(row)
         self.inherit = QCheckBox(); root.addWidget(self.inherit)
         self.list = QListWidget()
-        self.list.setStyleSheet('QListWidget { background: white; border: 1px solid #d7dfe9; border-radius: 8px; } QListWidget::item { padding: 8px; }')
+        self.list.setStyleSheet('QListWidget { background: white; border: 1px solid #d7dfe9; border-radius: 8px; } QListWidget::item { padding: 4px; }')
         root.addWidget(self.list, 1)
         self.hint = note(''); root.addWidget(self.hint)
         self.save = QPushButton('Guardar aplicación de costos'); self.save.setObjectName('primary'); root.addWidget(self.save)

@@ -11,7 +11,7 @@ def fixtures(tmp_path):
     db=tmp_path/'live'/'catalog.sqlite3';c=CatalogRepository(db)
     c.create(validate_product(ProductInput('1','Original','product','100')))
     (db.parent/'Documentos').mkdir();(db.parent/'Documentos'/'old.pdf').write_bytes(b'old')
-    archive=tmp_path/'old.zip';create_backup(c.connection,archive,{'sales/vat_enabled_default':False})
+    archive=tmp_path/'old.nimbo';create_backup(c.connection,archive,{'sales/vat_enabled_default':False}, password='prueba de respaldo')
     c.create(validate_product(ProductInput('2','Nuevo','product','200')))
     (db.parent/'Documentos'/'new.pdf').write_bytes(b'new')
     return c,db,archive
@@ -19,7 +19,7 @@ def fixtures(tmp_path):
 
 def test_restore_includes_safety_copy_and_no_mixing(tmp_path):
     c,db,archive=fixtures(tmp_path);prefs={'sales/vat_enabled_default':True}
-    safety=prepare_restore(c.connection,archive,prefs)
+    safety=prepare_restore(c.connection,archive,prefs, password='prueba de respaldo', safety_password='otra clave de prueba')
     assert safety.is_file();c.close()
     apply_restore(db,lambda values:prefs.update(values))
     restored=CatalogRepository(db)
@@ -33,7 +33,7 @@ def test_restore_includes_safety_copy_and_no_mixing(tmp_path):
 def test_failure_mid_swap_rolls_back_everything(tmp_path,monkeypatch):
     import mi_negocio.backup_restore as service
     c,db,archive=fixtures(tmp_path);prefs={'sales/vat_enabled_default':True}
-    prepare_restore(c.connection,archive,prefs);c.close()
+    prepare_restore(c.connection,archive,prefs, password='prueba de respaldo', safety_password='otra clave de prueba');c.close()
     original=service.os.replace;failed=False
     def fail(source,target):
         nonlocal failed
@@ -49,7 +49,7 @@ def test_failure_mid_swap_rolls_back_everything(tmp_path,monkeypatch):
 
 def test_prepared_restore_is_discarded_on_interrupted_shutdown(tmp_path):
     c,db,archive=fixtures(tmp_path)
-    prepare_restore(c.connection,archive,{});c.close()
+    prepare_restore(c.connection,archive,{}, password='prueba de respaldo', safety_password='otra clave de prueba');c.close()
     assert recover_restore(db,lambda values:None)
     restored=CatalogRepository(db);assert len(restored.list_products())==2;restored.close()
 
@@ -60,7 +60,7 @@ def test_crash_after_swap_recovers_on_next_start(tmp_path,monkeypatch,component)
     c,db,archive=fixtures(tmp_path)
     (db.parent/'logo.png').write_bytes(b'current logo')
     prefs={'sales/vat_enabled_default':True}
-    prepare_restore(c.connection,archive,prefs);c.close()
+    prepare_restore(c.connection,archive,prefs, password='prueba de respaldo', safety_password='otra clave de prueba');c.close()
     original=service.os.replace
     class Crash(BaseException):pass
     def crash(source,target):
@@ -80,16 +80,16 @@ def test_crash_after_swap_recovers_on_next_start(tmp_path,monkeypatch,component)
 def test_failure_to_create_safety_copy_does_not_modify_live_data(tmp_path,monkeypatch):
     import mi_negocio.backup_restore as service
     c,db,archive=fixtures(tmp_path)
-    def fail(*args):raise BackupError('No hay espacio')
+    def fail(*args, **kwargs):raise BackupError('No hay espacio')
     monkeypatch.setattr(service,'create_backup',fail)
-    with pytest.raises(BackupError):prepare_restore(c.connection,archive,{})
+    with pytest.raises(BackupError):prepare_restore(c.connection,archive,{}, password='prueba de respaldo', safety_password='otra clave de prueba')
     assert len(c.list_products())==2 and not (db.parent/STAGE).exists()
     assert (db.parent/'Documentos'/'new.pdf').read_bytes()==b'new';c.close()
 
 
 def test_preference_write_failure_rolls_back_files_and_preferences(tmp_path):
     c,db,archive=fixtures(tmp_path);prefs={'sales/vat_enabled_default':True}
-    prepare_restore(c.connection,archive,prefs);c.close()
+    prepare_restore(c.connection,archive,prefs, password='prueba de respaldo', safety_password='otra clave de prueba');c.close()
     def write(values):
         prefs.update(values)
         if not values['sales/vat_enabled_default']:raise OSError('preference error')
@@ -101,7 +101,7 @@ def test_preference_write_failure_rolls_back_files_and_preferences(tmp_path):
 def test_crash_after_commit_keeps_restored_data(tmp_path,monkeypatch):
     import mi_negocio.backup_restore as service
     c,db,archive=fixtures(tmp_path);prefs={'sales/vat_enabled_default':True}
-    prepare_restore(c.connection,archive,prefs);c.close()
+    prepare_restore(c.connection,archive,prefs, password='prueba de respaldo', safety_password='otra clave de prueba');c.close()
     original=service.write_journal
     class Crash(BaseException):pass
     def crash(stage,journal):

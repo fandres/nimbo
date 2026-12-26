@@ -99,7 +99,7 @@ def document_message(message):
               f'<td style="color:#536883">{_text_lines(message)}</td></tr></table>') if message else ''
 
 
-def build_receipt(sale, payment, preferences, logo=None):
+def build_receipt(sale, payment, preferences, logo=None, *, fields=()):
     _, message = preferences.receipt_text()
     footer = document_message(message)
     reference = f'Venta #{sale["id"]} · ' if sale['id'] is not None else ''
@@ -113,6 +113,10 @@ def build_receipt(sale, payment, preferences, logo=None):
     else:
         title = _title('Comprobante de venta', sale['id'])
         detail = f'<p>Estado al {date.today():%d/%m/%Y}</p>' + _items(sale)
+        extras = _details((escape(f.name), sale.get('custom_values', {}).get(f.key, ''))
+                          for f in fields if f.active and f.receipt)
+        if extras:
+            detail += '<p>' + extras.replace('\n', '<br>') + '</p>'
         rows = _sale_amounts(sale)
         methods = list(dict.fromkeys(escape(p['method_name']) for p in sale['payments']))
         if methods:
@@ -248,7 +252,7 @@ def preview_receipt(parent, sales, preferences, sale, payment=None, *, filename=
     with _document_errors(parent):
         prefs = preferences or DisplayPreferences()
         options = receipt_options(sales.connection, prefs)
-        html = build_receipt(sale, payment, prefs, options['logo'])
+        html = build_receipt(sale, payment, prefs, options['logo'], fields=sales.fields.list())
         title = 'Comprobante de pago' if payment else 'Comprobante de venta'
         preview_pdf(parent, title, filename, html, **options)
 

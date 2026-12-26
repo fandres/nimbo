@@ -1,3 +1,4 @@
+from menu_helpers import menu_actions
 from datetime import date
 
 import pytest
@@ -83,7 +84,7 @@ def test_pdf_from_menu_and_history(qtbot, ctx, tmp_path, prefs, monkeypatch):
     settings = SettingsRepository(cat.connection)
     page = SalesPage(cat, settings, sales, preferences=prefs)
     qtbot.addWidget(page)
-    actions = {a.text(): a for a in page.build_sale_menu(0).actions()}
+    actions = menu_actions(page.build_sale_menu(0))
     assert not actions['Comprobante del último pago · PDF'].isEnabled()
     logo = QImage(66, 66, QImage.Format_RGB32)
     logo.fill(0xff3456)
@@ -98,7 +99,7 @@ def test_pdf_from_menu_and_history(qtbot, ctx, tmp_path, prefs, monkeypatch):
     d.persist()
     assert (tmp_path / 'pago-000001.pdf').read_bytes().startswith(b'%PDF')
     sales.add_payment(sale['id'], 50000, date.today(), 1, request_id='second')
-    actions = {a.text(): a for a in page.build_sale_menu(0).actions()}
+    actions = menu_actions(page.build_sale_menu(0))
     actions['Comprobante del último pago · PDF'].trigger()
     assert (tmp_path / 'pago-000002.pdf').is_file()
     d = PaymentHistoryDialog(sale['id'], sales, preferences=prefs)
@@ -348,10 +349,10 @@ def test_receipt_design_migrates_and_survives_backup(ctx, tmp_path):
         design = PageDesign(paper_size='Legal', header_image=b'header', footer_image=b'footer',
                             top_mm=31, bottom_mm=23, mode='frame', background=b'frame')
         save_receipt_design(upgraded.connection, design)
-        create_backup(upgraded.connection, tmp_path / 'copy.zip', {})
+        create_backup(upgraded.connection, tmp_path / 'copy.nimbo', {}, password='prueba de respaldo')
     finally:
         upgraded.close()
-    unpack_backup(tmp_path / 'copy.zip', tmp_path / 'restored')
+    unpack_backup(tmp_path / 'copy.nimbo', tmp_path / 'restored', password='prueba de respaldo')
     restored = CatalogRepository(tmp_path / 'restored' / 'catalog.sqlite3')
     try:
         assert receipt_design(restored.connection) == design

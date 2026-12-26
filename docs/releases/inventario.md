@@ -28,17 +28,30 @@ se avisa al guardar sin guardar parcialmente la venta.
 
 Anular una venta nueva devuelve sus unidades una sola vez. Anular una venta anterior
 al inicio no aumenta stock, porque nunca lo descontó. Deshacer una recepción nueva
-se permite solo si quedan unidades suficientes. Las recepciones incluidas en la
-apertura no pueden deshacerse; cualquier corrección de existencias se registra con
-un ajuste y motivo. Editar costos de compras no cambia cantidades disponibles.
+requiere que sigan disponibles todas las unidades de esa recepción. Si un
+ajuste retiró unidades, revisa **Inventario → Ver historial**. Las unidades de
+otra compra del mismo modelo no sustituyen las que faltan. La misma regla se
+aplica al enviar la compra a la papelera.
+
+Las recepciones incluidas en la apertura no pueden deshacerse. Cualquier
+corrección de existencias se registra con un ajuste y motivo. Editar costos de compras no cambia cantidades disponibles.
 
 ## Ajustes manuales
 
-En **Configuración → Inventario**, activa «Permitir modificar las existencias desde
-Inventario». Está desactivado por defecto y se guarda en la base de datos.
-Selecciona el modelo y pulsa **Ajustar existencias**. Escribe el nuevo total y el
-motivo. Antes de guardar se pregunta si estás seguro, mostrando valor actual,
-nuevo valor y diferencia. Un cambio concurrente invalida el ajuste hasta actualizar.
+En **Configuración → Inventario**, activa **Permitir editar el inventario manualmente**.
+El permiso está desactivado por defecto y se guarda por negocio. También puedes
+abrir este ajuste desde **Inventario → Ajustes manuales desactivados · Configurar**.
+
+Mientras esté activo verás una advertencia en Configuración. Las unidades añadidas
+por ajuste quedan sin costo de compra, lo que puede afectar la rentabilidad calculada.
+Si recibiste mercancía, regístrala en Compras para evitar contarla dos veces.
+Para consumo, uso personal, daño o pérdida, utiliza **Registrar salida**.
+
+Pulsa **Ir a Inventario**, selecciona el producto y pulsa **Ajustar existencias**.
+Escribe el total que contaste y el motivo. Por ejemplo, si Nimbo indica 8 y hay
+10 unidades, escribe **10**. Al confirmar verás que la diferencia es **+2**.
+Un cambio concurrente invalida el ajuste hasta actualizar.
+Se recomienda desactivar la edición al terminar.
 Deshabilitar la opción vuelve a impedir ajustes, incluso desde ventanas ya abiertas.
 
 **Ver historial** conserva el inicio, recepciones, ventas, anulaciones y ajustes.

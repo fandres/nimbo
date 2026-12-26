@@ -30,7 +30,8 @@ def test_purchase_sale_correction_backup_restore_preserves_values_and_documents(
     PurchaseReceiptsRepository(cat.connection).receive(purchase['id'], date.today(), expected_revision=purchase['revision'])
     method = SettingsRepository(cat.connection).list_methods()[0]
     sales = SalesRepository(cat.connection)
-    sale = sales.create(SaleDraft(date.today(), 'VENTA-1', (SaleLineInput(product.id, 2, 20000),),
+    # La factura se asigna al terminar la corrección de productos.
+    sale = sales.create(SaleDraft(date.today(), '', (SaleLineInput(product.id, 2, 20000),),
         method.id, 1, customer_name='Cliente'), request_id='sale', expected_method=method,
         receipt=ReceiptInput(date.today(), 1, 500))
     sales.cancel_payment(sales.payment_history(sale['id'])[-1]['id'],'Corregir captura')
@@ -46,11 +47,11 @@ def test_purchase_sale_correction_backup_restore_preserves_values_and_documents(
     before = ProfitabilityRepository(cat.connection).report(date.today(), date.today())
     assert before['rows'][0]['cost_cents'] == 12000
     assert before['result_cents'] == 7500 and inv.rows()[0]['available'] == 2
-    archive = tmp_path/'snapshot.zip'; preferences = {'sales/vat_enabled_default': False}
-    create_backup(cat.connection, archive, preferences)
+    archive = tmp_path/'snapshot.nimbo'; preferences = {'sales/vat_enabled_default': False}
+    create_backup(cat.connection, archive, preferences, password='prueba de respaldo')
     sales.cancel(sale['id'])
     assert inv.rows()[0]['available'] == 3
-    safety = prepare_restore(cat.connection, archive, preferences)
+    safety = prepare_restore(cat.connection, archive, preferences, password='prueba de respaldo', safety_password='otra clave de prueba')
     assert safety.is_file()
     cat.close()
     apply_restore(db, lambda values: preferences.update(values))

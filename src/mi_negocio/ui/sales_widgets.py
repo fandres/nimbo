@@ -78,6 +78,7 @@ from PySide6.QtWidgets import QCheckBox
 
 class ToggleSwitch(QCheckBox):
     """Interruptor accesible con teclado, etiqueta y posición visible."""
+    trailing = False
     def sizeHint(self):
         return QSize(48+self.fontMetrics().horizontalAdvance(self.text()),28)
 
@@ -89,11 +90,13 @@ class ToggleSwitch(QCheckBox):
         y=(self.height()-20)/2
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor('#315FDA' if self.isChecked() else '#8393ac'))
-        painter.drawRoundedRect(QRectF(1,y,36,20),10,10)
+        x = self.width() - 38 if self.trailing else 0
+        painter.drawRoundedRect(QRectF(x+1,y,36,20),10,10)
         painter.setBrush(QColor('white'))
-        painter.drawEllipse(QRectF(19 if self.isChecked() else 3,y+2,16,16))
+        painter.drawEllipse(QRectF(x+(19 if self.isChecked() else 3),y+2,16,16))
         painter.setPen(QColor('#233047'))
-        painter.drawText(self.rect().adjusted(46,0,0,0),Qt.AlignVCenter,self.text())
+        text = self.rect().adjusted(0,0,-46,0) if self.trailing else self.rect().adjusted(46,0,0,0)
+        painter.drawText(text,Qt.AlignVCenter,self.text())
         if self.hasFocus():
             painter.setBrush(Qt.NoBrush);painter.setPen(QPen(QColor('#537BE3'),1,Qt.DotLine));painter.drawRoundedRect(self.rect().adjusted(0,0,-1,-1),4,4)
 

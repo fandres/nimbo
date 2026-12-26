@@ -62,6 +62,12 @@ class QuickEntriesRepository:
         if row is None:raise StorageError('La fila ya no existe. Actualiza el listado.')
         result=dict(row);result['payload']=json.loads(row['payload'])
         result['error_fields']=self.expense_issues(result['payload']) if result['kind']=='expenses' and result['operation_id'] is None else {}
+        if result['kind']=='sales' and result['operation_id'] is None:
+            for field in SalesRepository(self.connection).fields.list():
+                try:
+                    field.normalize(result['payload'].get(field.key, field.default))
+                except ValueError as exc:
+                    result['error_fields'][field.key] = f'{field.name}: {exc}'
         return result
 
     def pending(self,kind):
@@ -93,6 +99,8 @@ class QuickEntriesRepository:
                 # Nested savepoint rolls back every financial effect on failure.
                 with operation(self.connection):
                     result=self._post(kind,payload,'quick-'+key)
+                    if existing and kind == 'sales':
+                        SalesRepository(self.connection).fields.retain_archived(result['id'], old['payload'])
                 self.connection.execute("UPDATE quick_entries SET operation_id=?,error='' WHERE id=?",(result['id'],key))
             except (ValidationError,ValueError,ArithmeticError,StorageError) as exc:
                 # Physical storage failures must abort, not masquerade as incomplete data.
@@ -180,4 +188,6 @@ class QuickEntriesRepository:
         fee,fixed=effective_fee(method,totals.total_cents)
         totals=calculate_totals(lines,0,0,fee,fixed,vat_enabled=draft.vat_enabled,vat_rate=rate,vat_included=draft.vat_included)
         receipt=ReceiptInput(paid_on,account,totals.commission_cents) if paid else None
-        return SalesRepository(self.connection).create(draft,request_id=request,expected_method=method,receipt=receipt)
+        sales = SalesRepository(self.connection)
+        custom = {f.key:p[f.key] for f in sales.fields.list() if f.key in p}
+        return sales.create(draft,request_id=request,expected_method=method,receipt=receipt,custom_values=custom,internal_note=p.get('internal_note',''))

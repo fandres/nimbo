@@ -1,5 +1,6 @@
 """Real cash movements, sourced once; card accounts carry negative debt."""
 from datetime import date
+from .operation_trash import next_id
 from .storage import StorageError, operation
 from .withholding import ACCOUNT_ID, ACCOUNT_NAME, deducted
 from .sales import check_cents, MAX_CENTS
@@ -87,8 +88,8 @@ class MoneyRepository:
                 for day in future_dates:
                     later=next(a for a in self._balances(day) if a['id']==to_account)
                     if later['balance_cents']+amount_cents>0:raise StorageError('Este abono, junto con pagos posteriores, supera la deuda. Revisa las fechas e importes.')
-            key=self.connection.execute('''INSERT INTO money_entries(kind,occurred_on,amount_cents,concept,from_account,to_account,
-                purchase_id,purchase_category,capital_cents,interest_cents,fee_cents,request_id,request_payload,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',(*data,request_id,raw,timestamp())).lastrowid
+            key=self.connection.execute('''INSERT INTO money_entries(id,kind,occurred_on,amount_cents,concept,from_account,to_account,
+                purchase_id,purchase_category,capital_cents,interest_cents,fee_cents,request_id,request_payload,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',(next_id(self.connection, 'money_entries'),*data,request_id,raw,timestamp())).lastrowid
             row=dict(self.connection.execute('SELECT * FROM money_entries WHERE id=?',(key,)).fetchone())
             self._audit('entry',key,'Registro',row)
             return row

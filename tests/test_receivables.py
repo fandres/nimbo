@@ -1,3 +1,4 @@
+from menu_helpers import menu_actions
 from datetime import date, timedelta
 import sqlite3
 
@@ -39,7 +40,7 @@ def test_schema_36_migrates_without_assigning_due_dates(ctx, tmp_path):
     assert sales.get(old['id'])['due_on'] is None
     assert sales.get(old['id'])['pending_cents'] == 100000
     repo.close()
-    assert check_database(path)[0] == 42
+    assert check_database(path)[0] == 50
     with sqlite3.connect(next(tmp_path.glob('db.backup-*'))) as backup:
         assert backup.execute('PRAGMA user_version').fetchone()[0] == 36
 
@@ -143,7 +144,7 @@ def test_home_opens_aged_sales_and_right_click_updates_date(qtbot, ctx):
     assert '3 días' in page.table.item(0, 0).toolTip()
     assert page.table.item(0, 0).background().color().name() == '#fde8e8'
     menu = page.build_sale_menu(0)
-    next(a for a in menu.actions() if a.text() == 'Cambiar vencimiento').trigger()
+    menu_actions(menu)['Cambiar vencimiento'].trigger()
     page.dialog.due.term.setCurrentIndex(0)
     page.dialog.save.click()
     assert not page.rows
@@ -202,8 +203,8 @@ def test_backup_preserves_dates_and_partial_balances(ctx, tmp_path):
     cat = ctx[0]
     sale = create(ctx, -8)
     SalesRepository(cat.connection).add_payment(sale['id'], 40000, date.today(), 1, request_id='part')
-    create_backup(cat.connection, tmp_path / 'copy.zip', {})
-    unpack_backup(tmp_path / 'copy.zip', tmp_path / 'restored')
+    create_backup(cat.connection, tmp_path / 'copy.nimbo', {}, password='prueba de respaldo')
+    unpack_backup(tmp_path / 'copy.nimbo', tmp_path / 'restored', password='prueba de respaldo')
     restored = CatalogRepository(tmp_path / 'restored' / 'catalog.sqlite3')
     try:
         row, = SalesRepository(restored.connection).list_sales(SalesFilter(aging='overdue'))

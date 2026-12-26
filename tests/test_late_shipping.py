@@ -1,3 +1,4 @@
+from menu_helpers import menu_actions
 from datetime import date
 import pytest
 from test_inventory_repository import ctx,balance
@@ -37,7 +38,7 @@ def test_register_shipping_menu_and_form(qtbot,ctx):
     cat,p,inv,sales,sale,returns=setup(ctx)
     settings=SettingsRepository(cat.connection)
     page=SalesPage(cat,settings,sales);qtbot.addWidget(page)
-    actions={a.text():a for a in page.build_sale_menu(0).actions()}
+    actions=menu_actions(page.build_sale_menu(0))
     assert actions['Registrar envío'].isEnabled()
     detail=SaleDetailDialog(sale['id'],settings,sales);qtbot.addWidget(detail);detail.show()
     assert detail.register_shipping_button.isVisible()

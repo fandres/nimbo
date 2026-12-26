@@ -122,8 +122,8 @@ def test_correction_recovery_backup_and_validation(ctx,tmp_path):
         with pytest.raises(StorageError):repo.recover(ret['id'],on,account)
     assert repo.get(ret['id'])['recovered_on'] is None
     repo.recover(ret['id'],date.today(),1)
-    create_backup(cat.connection,tmp_path/'correction.zip',{})
-    unpack_backup(tmp_path/'correction.zip',tmp_path/'restored')
+    create_backup(cat.connection,tmp_path/'correction.nimbo',{}, password='prueba de respaldo')
+    unpack_backup(tmp_path/'correction.nimbo',tmp_path/'restored', password='prueba de respaldo')
     restored=CatalogRepository(tmp_path/'restored/catalog.sqlite3')
     try:
         row=CustomerReturnsRepository(restored.connection).get(ret['id'])
@@ -147,7 +147,7 @@ def test_schema32_upgrade_preserves_original_return(ctx,tmp_path):
         row=CustomerReturnsRepository(upgraded.connection).get(ret['id'])
         assert row['credit_cents']==80000 and row['cancelled_at'] is None
         assert row['recovery_due_cents']==0
-        assert upgraded.connection.execute('PRAGMA user_version').fetchone()[0] == 42
+        assert upgraded.connection.execute('PRAGMA user_version').fetchone()[0] == 50
     finally:upgraded.close()
 
 

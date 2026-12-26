@@ -91,20 +91,37 @@ class InventorySettings(QWidget):
     changed=Signal()
     def __init__(self, repository, parent=None):
         super().__init__(parent);self.repository=repository;root=QVBoxLayout(self)
-        root.addWidget(note('Ajustes manuales de inventario','cardTitle'))
-        self.enabled=QCheckBox('Permitir modificar las existencias desde Inventario');root.addWidget(self.enabled)
-        root.addWidget(note('Deshabilitado por defecto. Cada ajuste requiere motivo y confirmación; conserva el saldo anterior y el cambio en el historial de la máquina. Esta opción pertenece a esta base de datos.'))
+        root.addWidget(note('Ajustes manuales de existencias','cardTitle'))
+        self.enabled = QCheckBox('Permitir editar el inventario manualmente')
+        root.addWidget(self.enabled)
+        root.addWidget(note('Desactivado por defecto. Actívalo para corregir diferencias después de contar '
+                            'las unidades físicas. Cada ajuste requiere un motivo y queda en el historial del producto.'))
+        self.warning = note('Atención · Ajustes manuales activos\n'
+                            'Las unidades que agregues quedarán sin costo de compra y pueden afectar '
+                            'el cálculo de la rentabilidad. Si también registras la compra, contarás las unidades dos veces. '
+                            'Desactiva esta opción al terminar la corrección.')
+        self.warning.setStyleSheet('QLabel { background: #fff3df; color: #844300; border: 1px solid #f1ce90; '
+                                   'border-radius: 8px; padding: 10px; }')
+        self.warning.hide()
+        root.addWidget(self.warning)
+        root.addWidget(note('En Inventario, selecciona un producto para configurar su mínimo o, si habilitaste '
+                            'la edición, pulsa «Ajustar existencias» e indica el nuevo total.'))
         self.error=note('','error');root.addWidget(self.error);root.addStretch()
         self.refresh();self.enabled.toggled.connect(self.persist)
 
     def refresh(self):
         try:
             self.enabled.blockSignals(True);self.enabled.setChecked(bool(self.repository.state()['adjustments_enabled']))
+            self.warning.setVisible(self.enabled.isChecked())
         except StorageError as error:self.error.setText(str(error))
         finally:self.enabled.blockSignals(False)
 
     def persist(self, enabled):
-        try:self.repository.set_adjustments_enabled(enabled);self.error.clear();self.changed.emit()
+        try:
+            self.repository.set_adjustments_enabled(enabled)
+            self.warning.setVisible(enabled)
+            self.error.clear()
+            self.changed.emit()
         except StorageError as error:self.error.setText(str(error));self.refresh()
 
 
@@ -203,6 +220,7 @@ class ReplenishmentDialog(QDialog):
 
 class InventoryPage(QWidget):
     changed=Signal()
+    adjustment_settings_requested = Signal()
     def __init__(self, repository, parent=None):
         super().__init__(parent);self.repository=repository;self.rows=[]
         root=QVBoxLayout(self);root.setContentsMargins(24,18,24,18);root.setSpacing(14)
@@ -211,28 +229,46 @@ class InventoryPage(QWidget):
         self.planning_button.clicked.connect(self.open_planning)
         heading.addWidget(self.planning_button)
         self.setup=QPushButton('Configurar inventario');self.setup.setObjectName('primary');self.setup.clicked.connect(self.open_setup);heading.addWidget(self.setup);root.addLayout(heading)
-        self.summary=note('','cardTitle');root.addWidget(self.summary)
+        summary_row = QHBoxLayout()
+        self.summary = note('', 'cardTitle')
+        summary_row.addWidget(self.summary, 1)
+        self.adjust_settings = QPushButton()
+        self.adjust_settings.setObjectName('link')
+        self.adjust_settings.clicked.connect(self.adjustment_settings_requested)
+        summary_row.addWidget(self.adjust_settings)
+        root.addLayout(summary_row)
         self.explanation=note('');root.addWidget(self.explanation)
         filters=QHBoxLayout();self.search=QLineEdit();self.search.setClearButtonEnabled(True);self.search.setPlaceholderText('Buscar por código o modelo');filters.addWidget(self.search,1)
         self.low_only=QCheckBox('Necesitan reposición');filters.addWidget(self.low_only);self.low_only.toggled.connect(self.refresh)
         refresh=QPushButton('Actualizar');refresh.clicked.connect(self.refresh);filters.addWidget(refresh);root.addLayout(filters)
         self.table=table(['Código','Modelo','Disponible','En tránsito','Recibidas¹','Vendidas²','Mínimo','Estado']);root.addWidget(self.table,1)
+        self.table.setStyleSheet('QTableWidget::item { padding: 10px 4px; } '
+                                 'QHeaderView::section { padding: 12px 3px; }')
         root.addWidget(note('¹ Recepciones vigentes registradas. ² Ventas netas desde el inicio del control. El disponible incluye el saldo inicial y los ajustes.'))
         actions=QHBoxLayout();self.history_button=QPushButton('Ver historial');self.history_button.clicked.connect(self.open_history)
         self.adjust_button=QPushButton('Ajustar existencias');self.adjust_button.clicked.connect(self.open_adjust)
         self.outflow_button=QPushButton('Registrar salida');self.outflow_button.setObjectName('primary');self.outflow_button.clicked.connect(self.open_outflow)
         self.outflows_button=QPushButton('Ver salidas');self.outflows_button.clicked.connect(self.open_outflows)
-        self.minimum_button=QPushButton('Configurar mínimo');self.minimum_button.clicked.connect(self.open_minimum);actions.addWidget(self.minimum_button)
-        actions.addWidget(self.outflow_button);actions.addWidget(self.outflows_button)
-        actions.addWidget(self.history_button);actions.addWidget(self.adjust_button);actions.addStretch();root.addLayout(actions)
+        self.minimum_button=QPushButton('Configurar mínimo');self.minimum_button.clicked.connect(self.open_minimum)
+        actions.setSpacing(6)
+        for button in (self.minimum_button, self.outflow_button, self.outflows_button,
+                       self.history_button, self.adjust_button):
+            button.setStyleSheet('QPushButton { padding: 9px 6px; }')
+            actions.addWidget(button)
+        actions.addStretch()
+        root.addLayout(actions)
         self.error=note('','error');root.addWidget(self.error)
         self.search.textChanged.connect(self.refresh);self.table.itemSelectionChanged.connect(self.selection_changed);self.refresh()
 
     def refresh(self):
         try:
+            previous = self.selected()
             self.state=self.repository.state();rows=self.repository.rows();query=self.search.text().strip().casefold()
             self.rows=[r for r in rows if query in (r['code']+' '+r['name']).casefold() and (not self.low_only.isChecked() or r['needs_restock'])]
             ready=self.state['initialized'];self.setup.setVisible(not ready)
+            self.adjust_settings.setVisible(bool(ready))
+            status = 'activos' if self.state['adjustments_enabled'] else 'desactivados'
+            self.adjust_settings.setText(f'Ajustes manuales {status} · Configurar →')
             self.planning_button.setEnabled(bool(ready))
             self.summary.setText((f"Disponibles: {sum(r['available'] for r in rows)}" if ready else 'Inventario sin configurar')+f"   ·   En tránsito: {sum(r['in_transit'] for r in rows)}")
             self.explanation.setText('Las nuevas ventas descuentan stock; anularlas devuelve las unidades.' if ready else 'Confirma las existencias iniciales. Hasta entonces, las ventas no controlan ni descuentan stock.')
@@ -247,6 +283,8 @@ class InventoryPage(QWidget):
                         self.table.item(index,col).setForeground(QColor('#b42332' if row['available']==0 else '#996000'))
                         self.table.item(index,col).setBackground(QColor('#fff3df'))
                     self.table.item(index,7).setToolTip('Disponible igual o inferior al mínimo. En tránsito no cuenta como disponible.')
+                if previous and row['id'] == previous['id']:
+                    self.table.selectRow(index)
             self.error.clear();self.selection_changed()
         except StorageError as error:self.error.setText(str(error))
 
@@ -256,12 +294,20 @@ class InventoryPage(QWidget):
         return self.rows[index] if 0<=index<len(self.rows) else None
 
     def selection_changed(self):
-        selected=self.selected() is not None
+        row = self.selected()
+        selected = row is not None
         self.minimum_button.setEnabled(selected)
         self.history_button.setEnabled(selected)
         self.adjust_button.setEnabled(bool(selected and self.state['initialized'] and self.state['adjustments_enabled']))
-        self.adjust_button.setToolTip('Habilita los ajustes manuales en Configuración → Inventario.')
-        row=self.selected()
+        if not self.state['initialized']:
+            hint = 'Confirma primero las existencias iniciales en Configurar inventario.'
+        elif not self.state['adjustments_enabled']:
+            hint = 'Habilita los ajustes manuales en Configuración → Inventario.'
+        elif not selected:
+            hint = 'Selecciona el producto que quieres ajustar.'
+        else:
+            hint = 'Indica el total que contaste físicamente y el motivo de la corrección.'
+        self.adjust_button.setToolTip(hint)
         self.outflow_button.setEnabled(bool(row and self.state['initialized'] and row['available']>0))
         self.outflow_button.setToolTip('Selecciona un producto con existencias para registrar consumo, uso personal, daño o pérdida.')
         self.outflows_button.setEnabled(bool(self.state['initialized']))

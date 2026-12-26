@@ -3,6 +3,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 import json
 from .expenses import ExpenseFilter, validate_expense
+from .operation_trash import OperationTrash, next_id
 from .storage import operation, StorageError
 
 
@@ -20,7 +21,13 @@ def check_account(connection,key,previous=None):
 
 
 class ExpensesRepository:
-    def __init__(self,connection):self.connection=connection
+    def __init__(self, connection):
+        self.connection = connection
+        self.trash = OperationTrash(connection, 'expense')
+
+    def delete(self, key, *, expected_revision):
+        with operation(self.connection):
+            self.trash._store(self._get(key), expected_revision)
 
     def categories(self,include_disabled=False):
         with operation(self.connection):
@@ -76,6 +83,7 @@ class ExpensesRepository:
                 if previous['cancelled_at'] or previous['revision']!=expected_revision:raise StorageError('El gasto cambió o fue anulado. Cierra y vuelve a abrir el detalle.')
             else:
                 if not request_id:raise StorageError('Falta la identificación del registro.')
+                self.trash.check_request(request_id)
                 existing=self.connection.execute('SELECT id,request_payload FROM expenses WHERE request_id=?',(request_id,)).fetchone()
                 if existing:
                     if existing['request_payload']!=raw:raise StorageError('Esta solicitud ya fue guardada con otros datos.')
@@ -94,7 +102,7 @@ class ExpensesRepository:
                 self.connection.execute('''UPDATE expenses SET concept=?,amount_cents=?,spent_on=?,category_id=?,paid_on=?,account_id=?,due_on=?,note=?,voucher=?,updated_at=?,revision=revision+1 WHERE id=?''',(*values,expense_id))
                 key=expense_id
             else:
-                key=self.connection.execute('''INSERT INTO expenses(concept,amount_cents,spent_on,category_id,paid_on,account_id,due_on,note,voucher,updated_at,created_at,request_id,request_payload) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)''',(*values,timestamp(),request_id,raw)).lastrowid
+                key=self.connection.execute('''INSERT INTO expenses(id,concept,amount_cents,spent_on,category_id,paid_on,account_id,due_on,note,voucher,updated_at,created_at,request_id,request_payload) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',(next_id(self.connection, 'expenses'), *values,timestamp(),request_id,raw)).lastrowid
             self._audit(key)
             return self._get(key)
 

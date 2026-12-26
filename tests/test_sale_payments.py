@@ -106,8 +106,8 @@ def test_migration_preserves_historical_amounts_and_backup(ctx,tmp_path):
         sr=__import__('mi_negocio.sales_repository',fromlist=['SalesRepository']).SalesRepository(upgraded.connection)
         assert sr.get(sale['id'])['collected_cents']==300000
         assert [(r['delta'],r['date'],r['account_id']) for r in MoneyRepository(upgraded.connection).movements()]==[(r['delta'],r['date'],r['account_id']) for r in expected]
-        create_backup(upgraded.connection,tmp_path/'backup.zip',{})
-        unpack_backup(tmp_path/'backup.zip',tmp_path/'restored')
+        create_backup(upgraded.connection,tmp_path/'backup.nimbo',{}, password='prueba de respaldo')
+        unpack_backup(tmp_path/'backup.nimbo',tmp_path/'restored', password='prueba de respaldo')
     finally:upgraded.close()
 
 

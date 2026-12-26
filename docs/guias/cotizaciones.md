@@ -4,7 +4,7 @@ En **Ventas → Cotizaciones** puedes preparar propuestas sin registrar ventas, 
 
 ## Personalizar el PDF
 
-Abre **Ventas → Cotizaciones → Personalizar PDF** o **Configuración → General → Mi negocio → Personalizar cotizaciones**.
+Abre **Ventas → Cotizaciones → Personalizar PDF** o **Configuración → Documentos PDF → Personalizar cotizaciones**.
 
 - En **Empresa** puedes indicar NIT o cédula, CIIU, persona de contacto, ubicación, teléfono, correo, página web y otra vía de contacto. El nombre se toma de **Mi negocio**. Deja en blanco los datos que quieras omitir.
 - En **Logo y fondo** puedes mostrar el logo del negocio, subir uno exclusivo para cotizaciones u ocultarlo. Si tu marco ya incluye el logo, desmarca **Mostrar logo en las cotizaciones**.

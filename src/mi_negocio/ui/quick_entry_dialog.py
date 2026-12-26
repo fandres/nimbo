@@ -4,11 +4,11 @@ from .style import DISABLED_BUTTON_STYLE
 import csv
 import io
 from datetime import date
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QSignalBlocker
 from PySide6.QtGui import QColor, QKeySequence
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QPushButton,QTableWidget,
     QTableWidgetItem,QHeaderView,QApplication,QMessageBox,QStyledItemDelegate,QComboBox,QCompleter,QWidget)
-from ..quick_entries import QuickEntriesRepository
+from ..quick_entries import QuickEntriesRepository, day
 from ..settings_repository import SettingsRepository
 from ..expenses_repository import ExpensesRepository
 from ..storage import StorageError
@@ -58,23 +58,25 @@ class EntryTable(QTableWidget):
         super().keyPressEvent(event)
 
 
-class QuickEntryDialog(QDialog):
-    saved=Signal()
-    def __init__(self,connection,kind,parent=None,preferences=None,entry_id=None):
-        super().__init__(parent)
+class EntryRows:
+    """Edición y registro de filas compartidos por la pestaña y los diálogos."""
+    inline = False
+
+    def init_entries(self, connection, kind, preferences, entry_id=None):
         self.kind=kind;self.preferences=preferences or DisplayPreferences()
         self.repository=QuickEntriesRepository(connection,self.preferences)
-        self.fields=SALES if kind=='sales' else EXPENSES
+        from ..custom_fields import CustomFields
+        self.custom = [f for f in CustomFields(connection, 'sales').list() if f.quick] if kind=='sales' else []
+        self.fields=(SALES if kind=='sales' else EXPENSES) + [(f.key, f.name) for f in self.custom]
+        if kind == 'sales':
+            # Al final para conservar el orden de las columnas al pegar desde Excel.
+            self.fields.append(('internal_note', 'Nota interna'))
         self.records=[];self.original=[];self.dirty=False
-        self.setWindowTitle('Ingreso rápido de '+('ventas' if kind=='sales' else 'gastos')+' — Nimbo');self.resize(1150,650)
-        root=QVBoxLayout(self);root.addWidget(note('Ingreso rápido · '+('Ventas' if kind=='sales' else 'Gastos'),'heading'))
-        root.addWidget(note('Cada fila es una operación independiente. Puedes guardar datos incompletos: quedarán en rojo como pendientes de completar.'))
-        root.addWidget(note('Tab: siguiente celda · Ctrl+V: pegar filas sin encabezados · Fechas: dd/mm/aaaa · Importes en COP. Desliza horizontalmente para ver más campos.'))
-        bar=QHBoxLayout();self.selection_buttons=[]
-        for title,callback in [('Agregar fila',self.add_row),('Duplicar fila',self.duplicate),('Quitar filas',self.remove_rows),('Pegar desde Excel',self.paste),('Reintentar pendientes',lambda:self.persist(retry=True))]:
-            button=QPushButton(title);button.clicked.connect(callback);bar.addWidget(button)
-            if title in ('Duplicar fila','Quitar filas'):self.selection_buttons.append(button);button.setEnabled(False)
-        bar.addStretch();root.addLayout(bar)
+        root = self.entry_layout()
+        self.save_button = QPushButton('Guardar filas')
+        self.save_button.setObjectName('primary')
+        self.save_button.clicked.connect(self.persist)
+        self.entry_toolbar(root)
         self.table=EntryTable(0,len(self.fields)+1);self.table.setHorizontalHeaderLabels([title for _,title in self.fields]+['Estado / por completar'])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.table.verticalHeader().setDefaultSectionSize(40)
         self.table.setSelectionMode(QTableWidget.ExtendedSelection);self.table.setTabKeyNavigation(True)
@@ -86,24 +88,54 @@ class QuickEntryDialog(QDialog):
         self.row_details=note('');root.addWidget(self.row_details)
         self.table.currentCellChanged.connect(self.show_row_details)
         self.status=note('');root.addWidget(self.status)
-        root.addWidget(note('Las filas completas se registran. Las incompletas no mueven dinero ni existencias. Configuración → Ingreso rápido permite mostrarlas por separado como provisionales en informes.'))
-        footer=QHBoxLayout();close=QPushButton('Cerrar');close.clicked.connect(self.reject);footer.addWidget(close)
-        self.save_button=QPushButton('Guardar filas');self.save_button.setObjectName('primary');self.save_button.clicked.connect(self.persist);footer.addWidget(self.save_button);root.addLayout(footer)
-        settings=SettingsRepository(connection)
-        options={'paid':['No','Sí'],'withholding':['No','Sí'],'vat':['No aplica','Sumar IVA','IVA incluido'],
-                 'method':[m.name for m in settings.list_methods()],
-                 'account':[a.name for a in settings.list_accounts(include_cards=kind=='expenses')],
-                 'category':[c['name'] for c in ExpensesRepository(connection).categories()],
-                 'product':[r['code']+' · '+r['name'] for r in connection.execute('SELECT code,name FROM products WHERE active=1 ORDER BY code')]}
-        for i,(key,_) in enumerate(self.fields):
-            if key == 'amount':self.table.setItemDelegateForColumn(i,AmountDelegate(self.table))
-            elif key in options:self.table.setItemDelegateForColumn(i,OptionsDelegate(options[key],self.table))
+        self.entry_footer(root)
+        if self.inline:
+            self.add_row()
+        else:
+            self.refresh_choices()
         for record in self.repository.pending(kind):self.add_row(record=record)
         if entry_id:
             for i,record in enumerate(self.records):
                 if record and record['id']==entry_id:self.table.setCurrentCell(i,0);self.table.scrollToItem(self.table.item(i,0));break
-        self.add_row();self.dirty=False
+        if not self.inline:self.add_row()
+        self.dirty=False
         for button in self.findChildren(QPushButton):button.setAutoDefault(False)
+
+    def refresh_choices(self):
+        connection, kind = self.repository.connection, self.kind
+        settings=SettingsRepository(connection)
+        methods = settings.list_methods()
+        accounts = settings.list_accounts(include_cards=kind=='expenses')
+        options={'paid':['No','Sí'],'withholding':['No','Sí'],'vat':['No aplica','Sumar IVA','IVA incluido'],
+                 'method':[m.name for m in methods],
+                 'account':[a.name for a in accounts]}
+        if kind == 'expenses':
+            options['category'] = [c['name'] for c in ExpensesRepository(connection).categories()]
+        elif self.inline:
+            options.update(self.suggestions.choices(connection, methods, accounts))
+        elif kind == 'sales':
+            options['product'] = [r['code']+' · '+r['name'] for r in connection.execute(
+                'SELECT code,name FROM products WHERE active=1 ORDER BY code')]
+        amounts = {'amount'}
+        for field in self.custom:
+            if field.kind == 'money':
+                amounts.add(field.key)
+            elif field.kind in ('bool','choice'):
+                options[field.key] = ['Sí','No'] if field.kind == 'bool' else list(field.options)
+        for i,(key,_) in enumerate(self.fields):
+            old = self.table.itemDelegateForColumn(i)
+            if old is not None:
+                if key in options:
+                    old.options = options[key]
+                continue
+            if key in amounts:
+                self.table.setItemDelegateForColumn(i, AmountDelegate(self.table))
+            elif key in options:
+                delegate = self.option_delegate(key, options[key])
+                self.table.setItemDelegateForColumn(i, delegate)
+
+    def option_delegate(self, key, options):
+        return OptionsDelegate(options, self.table)
 
     def update_selection_actions(self):
         rows={i.row() for i in self.table.selectedIndexes()}
@@ -117,19 +149,29 @@ class QuickEntryDialog(QDialog):
 
     def defaults(self):
         values={'date':date.today().strftime('%d/%m/%Y'),'paid':'No'}
+        values.update({f.key:f.default for f in self.custom})
         if self.kind=='sales':values.update(quantity='1',vat='Sumar IVA' if self.preferences.vat_default('sales') else 'No aplica',rate='19',withholding='No')
         return values
 
-    def add_row(self,checked=False,record=None,payload=None):
+    def add_row(self,checked=False,record=None,payload=None,*,position=None):
         values=record['payload'] if record else (payload if payload is not None else self.defaults())
-        self.table.blockSignals(True);row=self.table.rowCount();self.table.insertRow(row)
-        self.records.append(record);self.original.append(dict(values))
+        if record and self.custom:
+            values = {**{f.key:f.default for f in self.custom}, **values}
+        self.table.blockSignals(True)
+        row = self.table.rowCount() if position is None else position
+        self.table.insertRow(row)
+        self.records.insert(row,record)
+        self.original.insert(row,dict(values))
         for col,(key,_) in enumerate(self.fields):self.table.setItem(row,col,QTableWidgetItem(values.get(key,'')))
         self.table.setItem(row,len(self.fields),QTableWidgetItem(''))
         self.render_state(row);self.table.blockSignals(False)
         if payload is not None:self.dirty=True;self.original[row]={}
 
-    def payload(self,row):return {key:self.table.item(row,col).text().strip() for col,(key,_) in enumerate(self.fields)}
+    def payload(self,row):
+        # Mantener campos ocultos si se reabre una fila pendiente tras cambiar columnas.
+        result = dict(self.original[row])
+        result.update({key:self.table.item(row,col).text().strip() for col,(key,_) in enumerate(self.fields)})
+        return result
 
     def render_state(self,row):
         record=self.records[row];posted=bool(record and record['operation_id'] is not None)
@@ -164,7 +206,7 @@ class QuickEntryDialog(QDialog):
             if record and record['operation_id'] is not None:continue
             try:
                 if record:self.repository.discard(record['id'],record['revision']);self.saved.emit()
-            except StorageError as exc:self.status.setText(str(exc));continue
+            except StorageError as exc:self.status.setText(str(exc));self.status.show();continue
             self.table.removeRow(row);self.records.pop(row);self.original.pop(row)
         self.dirty=True
 
@@ -174,15 +216,45 @@ class QuickEntryDialog(QDialog):
         values=list(csv.reader(io.StringIO(text),delimiter='\t'))
         start=max(0,selected_row(self.table));column=max(0,self.table.currentColumn())
         if column>=len(self.fields):column=0
-        if len(values)>500 or any(len(v)+column>len(self.fields) for v in values):
+        if self.inline and values and column == 1 and len(values[0]) >= 8 and not self.records[start]:
+            # La primera celda enfocada es Cliente, pero Excel puede incluir la fecha.
+            try:
+                day(values[0][0])
+            except ValueError:
+                pass
+            else:
+                column = 0
+        columns = list(range(column, len(self.fields)))
+        if len(values)>500 or any(len(v)>len(columns) for v in values):
+            self.status.show()
             self.status.setText('Pega hasta 500 filas y solo las columnas de datos, en el orden de los encabezados.');return
+        if self.inline and values:
+            visible = [i for i in columns if not self.table.isColumnHidden(i)]
+            if any(len(row) > len(visible) for row in values):
+                self.more_fields.setChecked(True)
+            else:
+                columns = visible
+            for offset in range(1, len(values)):
+                row = start + offset
+                if row >= len(self.records) or self.records[row] or self.row_changed(row):
+                    self.add_row(position=row)
         for offset,cells in enumerate(values):
             row=start+offset
             while row>=self.table.rowCount():self.add_row()
             if self.records[row] and self.records[row]['operation_id'] is not None:
                 self.status.setText('No se puede pegar sobre filas registradas. Agrega filas nuevas.');return
         for offset,cells in enumerate(values):
-            for j,value in enumerate(cells):self.table.item(start+offset,column+j).setText(value)
+            for col, value in zip(columns, cells):
+                item = self.table.item(start + offset, col)
+                # Un valor pegado es explícito incluso si coincide con la sugerencia.
+                if self.inline and item.text() == value and item.data(Qt.UserRole):
+                    with QSignalBlocker(self.table):
+                        self.suggestions.mark(item, '')
+                item.setText(value)
+
+    def row_changed(self, row):
+        payload = self.payload(row)
+        return any(payload[key] != self.original[row].get(key, '') for key, _ in self.fields)
 
     def persist(self,checked=False,*,retry=False):
         self.save_button.setFocus()  # Commit any active cell editor before reading.
@@ -192,7 +264,7 @@ class QuickEntryDialog(QDialog):
             for row in range(self.table.rowCount()):
                 record=self.records[row];payload=self.payload(row)
                 if record and record['operation_id'] is not None:continue
-                unchanged=payload=={key:self.original[row].get(key,'') for key,_ in self.fields}
+                unchanged=all(payload[key]==self.original[row].get(key,'') for key,_ in self.fields)
                 if not record and (unchanged or not any(payload.values())):continue
                 if record and unchanged and not retry:continue
                 try:
@@ -210,6 +282,8 @@ class QuickEntryDialog(QDialog):
             self.show_row_details(selected_row(self.table))
             self.dirty=failed
             self.status.setText(f'{posted} registradas · {pending} pendientes guardadas.'+(' No se guardaron: '+' · '.join(errors) if failed else ' Puedes cerrar y retomarlas desde Movimientos.'))
+            if self.inline:
+                first_issue = self.finish_batch(first_issue, posted, pending, failed)
             self.saved.emit()
             if first_issue is not None:
                 row,col=first_issue
@@ -219,6 +293,34 @@ class QuickEntryDialog(QDialog):
                 self.show_row_details(row)
                 self.table.editItem(self.table.item(row,col))
         finally:self.save_button.setEnabled(True)
+
+
+class QuickEntryDialog(QDialog, EntryRows):
+    saved=Signal()
+
+    def entry_layout(self):
+        layout = QVBoxLayout(self)
+        layout.addWidget(note('Ingreso rápido · '+('Ventas' if self.kind=='sales' else 'Gastos'),'heading'))
+        return layout
+
+    def __init__(self,connection,kind,parent=None,preferences=None,entry_id=None):
+        super().__init__(parent)
+        self.setWindowTitle('Ingreso rápido de '+('ventas' if kind=='sales' else 'gastos')+' — Nimbo');self.resize(1150,650)
+        self.init_entries(connection, kind, preferences, entry_id)
+
+    def entry_toolbar(self, root):
+        root.addWidget(note('Cada fila es una operación independiente. Puedes guardar datos incompletos: quedarán en rojo como pendientes de completar.'))
+        root.addWidget(note('Tab: siguiente celda · Ctrl+V: pegar filas sin encabezados · Fechas: dd/mm/aaaa · Importes en COP. Desliza horizontalmente para ver más campos.'))
+        bar=QHBoxLayout();self.selection_buttons=[]
+        for title,callback in [('Agregar fila',self.add_row),('Duplicar fila',self.duplicate),('Quitar filas',self.remove_rows),('Pegar desde Excel',self.paste),('Reintentar pendientes',lambda:self.persist(retry=True))]:
+            button=QPushButton(title);button.clicked.connect(callback);bar.addWidget(button)
+            if title in ('Duplicar fila','Quitar filas'):self.selection_buttons.append(button);button.setEnabled(False)
+        bar.addStretch();root.addLayout(bar)
+
+    def entry_footer(self, root):
+        root.addWidget(note('Las filas completas se registran. Las incompletas no mueven dinero ni existencias. Configuración → Ingreso rápido permite mostrarlas por separado como provisionales en informes.'))
+        footer=QHBoxLayout();close=QPushButton('Cerrar');close.clicked.connect(self.reject);footer.addWidget(close)
+        footer.addWidget(self.save_button);root.addLayout(footer)
 
     def reject(self):
         if self.dirty and QMessageBox.question(self,'Cambios sin guardar','¿Cerrar sin guardar los cambios de las filas?')!=QMessageBox.Yes:return

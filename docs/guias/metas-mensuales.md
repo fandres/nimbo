@@ -1,6 +1,6 @@
 # Metas mensuales y presupuesto de gastos
 
-Abre **Configuración → General → Metas mensuales**. Marca los indicadores que
+Abre **Configuración → Metas mensuales**. Marca los indicadores que
 quieras ver en Inicio, escribe los importes en pesos colombianos y pulsa
 **Guardar metas**. Cada importe activo debe ser mayor que cero. Las tres
 opciones vienen desactivadas. Para quitar una, desmárcala y guarda.

@@ -5,7 +5,7 @@ from .report_format import filter_description
 from .style import format_cop
 
 
-def build_sales_report(rows, filters):
+def build_sales_report(rows, filters, *, fields=()):
     rows = list(rows)
     active = [row for row in rows if not row['cancelled_at']]
     total = sum(row['total_cents'] for row in active)
@@ -19,6 +19,10 @@ def build_sales_report(rows, filters):
         state = 'Anulada' if row['cancelled_at'] else 'Dinero por recuperar' if row.get('recovery_pending_cents') else 'Saldada por devolución' if row.get('settled_by_return') else 'Recibido parcialmente' if row.get('partial') else 'Recibido' if row['received'] else 'Por cobrar'
         customer = '<b>' + escape(row['customer_name'] or 'Sin nombre') + '</b>'
         customer += '<br><span style="color:#64748b">Cédula / NIT: ' + escape(row['customer_identification'] or 'Sin registrar') + '</span>'
+        for field in fields:
+            value = row.get('custom_values', {}).get(field.key)
+            if field.active and field.report and value:
+                customer += '<br><b>' + escape(field.name) + '</b> ' + escape(value).replace('\n','<br>')
         payment = escape(row['method_name']) + '<br>' + escape(row['account_name'])
         amount = format_cop(row['total_cents'])
         if row.get('discount_cents'):

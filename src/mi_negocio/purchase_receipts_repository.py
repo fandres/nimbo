@@ -1,5 +1,6 @@
-"""Recepciones completas; entradas históricas, todavía sin salidas de ventas."""
+"""Recepción completa de un pedido y reversión con historial."""
 from datetime import date
+from .operation_trash import next_id
 from .storage import operation, StorageError
 
 
@@ -39,11 +40,11 @@ class PurchaseReceiptsRepository:
             purchases._editable(purchase_id,expected_revision)
             purchases._snapshot(previous)
             timestamp=now()
-            cursor=self.connection.execute('INSERT INTO purchase_receipts(purchase_id,received_on,created_at) VALUES(?,?,?)',
-                (purchase_id,received_on.isoformat(),timestamp))
+            cursor=self.connection.execute('INSERT INTO purchase_receipts(id,purchase_id,received_on,created_at) VALUES(?,?,?,?)',
+                (next_id(self.connection, 'purchase_receipts'),purchase_id,received_on.isoformat(),timestamp))
             for line in previous['lines']:
-                self.connection.execute('INSERT INTO receipt_lines(receipt_id,purchase_line_id,product_id,code,name,quantity) VALUES(?,?,?,?,?,?)',
-                    (cursor.lastrowid,line['id'],line['product_id'],line['code'],line['name'],line['quantity']))
+                self.connection.execute('INSERT INTO receipt_lines(id,receipt_id,purchase_line_id,product_id,code,name,quantity) VALUES(?,?,?,?,?,?,?)',
+                    (next_id(self.connection, 'receipt_lines'),cursor.lastrowid,line['id'],line['product_id'],line['code'],line['name'],line['quantity']))
             self.connection.execute('UPDATE purchases SET revision=revision+1,updated_at=? WHERE id=?',(timestamp,purchase_id))
             from .inventory_repository import receipt_in
             receipt_in(self.connection,cursor.lastrowid)

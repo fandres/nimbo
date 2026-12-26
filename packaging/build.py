@@ -46,7 +46,8 @@ def main():
     system = target()
     if sys.version_info[:2] != (3, 13):
         raise SystemExit('Use Python 3.13 for these release recipes.')
-    for name, version in [('PySide6', '6.12.0'), ('PyInstaller', '6.22.3')]:
+    for name, version in [('PySide6', '6.12.0'), ('PyInstaller', '6.22.3'),
+                          ('cryptography', '51.0.1'), ('keyring', '25.7.0')]:
         if importlib.metadata.version(name) != version:
             raise SystemExit(f'Install packaging/requirements.txt: {name} must be {version}.')
     if system == 'linux':
@@ -101,7 +102,10 @@ def main():
         if forbidden:raise SystemExit('Unexpected Qt modules: '+str(forbidden))
         notices = bundle / 'third-party-licenses'
         # Include installed license/notice files rather than any local commercial data.
-        for name in ('PySide6', 'PySide6-Essentials', 'PySide6-Addons', 'shiboken6', 'PyInstaller'):
+        native = {'linux': ('SecretStorage', 'jeepney'), 'windows': ('pywin32-ctypes',), 'macos': ()}
+        for name in ('PySide6', 'PySide6-Essentials', 'PySide6-Addons', 'shiboken6', 'PyInstaller',
+                     'cryptography', 'cffi', 'pycparser', 'keyring', 'jaraco.classes', 'jaraco.context',
+                     'jaraco.functools', 'more-itertools', *native[system]):
             distribution = importlib.metadata.distribution(name)
             for file in distribution.files or []:
                 if any(word in str(file).lower() for word in ('license', 'copying', 'notice')):

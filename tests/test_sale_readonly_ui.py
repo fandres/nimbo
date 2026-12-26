@@ -1,3 +1,4 @@
+from menu_helpers import menu_actions
 from datetime import date
 from mi_negocio.settings_repository import SettingsRepository
 from mi_negocio.ui.sale_detail_dialog import SaleDetailDialog
@@ -37,7 +38,7 @@ def test_menu_disabled_actions_have_explicit_gray_style_and_no_shipping(qtbot,ct
     page=SalesPage(cat,SettingsRepository(cat.connection),sales);qtbot.addWidget(page)
     menu=page.build_sale_menu(0)
     assert 'QMenu::item:disabled' in menu.styleSheet()
-    actions={a.text():a for a in menu.actions()}
+    actions=menu_actions(menu)
     assert not actions['Registrar abono'].isEnabled()
     assert actions['Registrar envío'].isEnabled()
 

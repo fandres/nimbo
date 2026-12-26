@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 from uuid import uuid4
 from .backup_archive import (BackupError,create_backup,unpack_backup,database_path,
-                             check_database,check_documents,portable_preferences)
+                             check_database,check_documents,portable_preferences,digest)
 from .database import open_database
 
 STAGE = '.nimbo-restore'
@@ -35,13 +35,26 @@ def remove(path):
     else:path.unlink(missing_ok=True)
 
 
-def prepare_restore(connection,archive,preferences):
+def staged_hashes(root):
+    if root.is_symlink() or not root.is_dir():
+        raise BackupError('Carpeta de restauración no válida.')
+    files = {}
+    for path in root.rglob('*'):
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise BackupError('Archivo de restauración no válido.')
+        files[path.relative_to(root).as_posix()] = digest(path) if path.is_file() else None
+    return files
+
+
+def prepare_restore(connection,archive,preferences,*,safety_password,password=None,expected=None):
     db=database_path(connection);stage=db.parent/STAGE
     if stage.exists():raise BackupError('Hay una recuperación pendiente. Cierra y vuelve a abrir Nimbo.')
-    stage.mkdir()
+    stage.mkdir(mode=0o700)
     try:
         incoming=stage/'incoming'
-        manifest=unpack_backup(archive,incoming)
+        manifest=unpack_backup(archive,incoming,password=password)
+        if expected is not None and expected != manifest:
+            raise BackupError('El respaldo cambió después de la verificación. Vuelve a seleccionarlo.')
         # Migration and path normalization affect only the validated staged copy.
         migrated=open_database(incoming/'catalog.sqlite3')
         try:
@@ -51,15 +64,17 @@ def prepare_restore(connection,archive,preferences):
         _,attachments=check_database(incoming/'catalog.sqlite3');check_documents(incoming,attachments)
         if db.name!='catalog.sqlite3':os.replace(incoming/'catalog.sqlite3',incoming/db.name)
         (incoming/'Documentos').mkdir(exist_ok=True)
+        hashes = staged_hashes(incoming)
         for file in incoming.rglob('*'):
             if file.is_file():
                 with file.open('r+b') as stream:os.fsync(stream.fileno())
         for folder in sorted((p for p in incoming.rglob('*') if p.is_dir()),key=lambda p:len(p.parts),reverse=True):sync_directory(folder)
         sync_directory(incoming);sync_directory(stage);sync_directory(db.parent)
-        safety=db.parent/'Respaldos'/('Nimbo-antes-de-restaurar-'+datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+uuid4().hex[:8]+'.zip')
-        create_backup(connection,safety,preferences)
+        safety=db.parent/'Respaldos'/('Nimbo-antes-de-restaurar-'+datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+uuid4().hex[:8]+'.nimbo')
+        create_backup(connection,safety,preferences,password=safety_password)
         journal=dict(state='prepared',database=db.name,old_preferences=preferences,
-                     new_preferences=manifest['preferences'],safety=str(safety))
+                     new_preferences=manifest['preferences'],safety=str(safety),
+                     incoming_hashes=hashes)
         write_journal(stage,journal)
         return safety
     except Exception as error:
@@ -111,6 +126,8 @@ def apply_restore(db,apply_preferences):
     journal=read_journal(db)
     if journal['state']!='prepared':raise BackupError('La restauración no está preparada.')
     try:
+        if staged_hashes(stage/'incoming') != journal.get('incoming_hashes'):
+            raise BackupError('La copia preparada cambió antes de restaurarse.')
         original=stage/'original';original.mkdir()
         journal['had']={name:(db.parent/name).exists() for name in components(db)}
         journal['state']='applying';write_journal(stage,journal)
