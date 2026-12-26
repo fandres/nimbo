@@ -45,6 +45,20 @@ window.navigate('sales')
 window.sales_page.show_period(date.today().replace(month=1,day=1), date.today())
 window.sales_page.tabs.setCurrentIndex(1)
 capture('ventas')
+window.sales_page.tabs.setCurrentIndex(2)
+capture('hoja-ventas')
+window.sales_page.tabs.setCurrentIndex(0)
+capture('resumen-ventas')
+templates = window.sales_page.template_button.store
+products = {p.code: p for p in repository.list_products(active=True)}
+for title, codes in [('Kit escolar', ['P01', 'P02', 'P03']), ('Kit de dibujo', ['P05', 'P03', 'P04']), ('Resma de papel', ['P07'])]:
+    lines = [dict(product_id=products[c].id, quantity=1, unit_price_cents=products[c].price_cop_cents) for c in codes]
+    templates.save(title, dict(lines=lines, catalog_prices=True, method_id=None, account_id=None, vat_enabled=False, vat_included=False, vat_rate='19', discount_bps=0, discount_fixed_cents=0, shipping_enabled=False, shipping_charged_cents=0, shipping_cost_cents=0))
+window.sales_page.template_button.click()
+QTest.qWait(250)
+panel=window.sales_page.template_button.panel
+assert panel.grab().save(str(output/'plantillas.png'))
+panel.close()
 window.navigate('reports')
 for index, name in [(0,'informe-ventas'), (3,'rentabilidad')]:
     window.reports_page.tabs.setCurrentIndex(index)
@@ -52,6 +66,10 @@ for index, name in [(0,'informe-ventas'), (3,'rentabilidad')]:
     panel.apply_period('month')
     capture(name)
 window.navigate('settings')
+window.settings_page.navigate('Seguridad')
+capture('seguridad')
+window.settings_page.navigate('Atajos de teclado')
+capture('atajos')
 goals = window.settings_page.monthly_goals
 window.settings_page.navigate('Metas mensuales')
 for key, amount in [('sales', '1.600.000'), ('expenses', '600.000'), ('profit', '480.000')]:

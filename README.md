@@ -11,15 +11,26 @@ Funciona con datos locales, sin depender de un servicio en la nube. Está escrit
 en **Python y Qt / PySide6**, utiliza **SQLite** y su código se distribuye bajo
 licencia **MIT**.
 
-> **[Descargar Nimbo 1.0.0-rc.5](https://github.com/fandres/nimbo/releases/tag/v1.0.0-rc.5)** · Versión preliminar para pruebas.
+> **1.0 en pruebas finales** · [Ver los cambios desde la RC5](CAMBIOS.md) · [Descargar la RC5 publicada](https://github.com/fandres/nimbo/releases/tag/v1.0.0-rc.5)
 >
-> Antes de actualizar, crea una copia de seguridad completa y cierra Nimbo. La RC5 actualiza la base de datos al esquema 42.
+> Las capturas muestran la compilación de pruebas de esta rama. La descarga publicada corresponde a una versión anterior. Antes de probar esta actualización, crea un respaldo completo y cierra Nimbo. La base de la RC5 pasa del esquema 42 al 50.
 
 ![Inicio de Papel y Punto con metas mensuales, ventas de seis meses, gastos, saldo disponible y cobros pendientes](docs/capturas/papeleria/metas.png)
 
-**Prueba Nimbo sin introducir tus datos.** Al abrirlo por primera vez, selecciona **Probar la papelería de ejemplo**. Si ya usas Nimbo, ve a **Configuración → General → Mi negocio**. Los cambios que hagas en Papel y Punto se guardan por separado. Puedes reiniciar el ejemplo cuando quieras.
+**Prueba Nimbo sin introducir tus datos.** Al abrirlo por primera vez, selecciona **Probar la papelería de ejemplo**. Si ya usas Nimbo, ve a **Configuración → Demostración**. Los cambios que hagas en Papel y Punto se guardan por separado. Puedes reiniciar el ejemplo cuando quieras.
 
 [Ver la bienvenida](docs/capturas/rc4/rc4-welcome0.png) · [Configurar un negocio](docs/capturas/rc4/rc4-welcome1.png) · [Guía de la papelería](docs/demo-papeleria.md)
+
+## Qué cambia en las pruebas finales
+
+- **Vende desde una tabla.** Escribe en la primera fila, acepta el precio sugerido con Tab y filtra por cliente, saldo o [campos personalizados](docs/guias/campos-personalizados.md). Puedes pegar filas desde Excel y exportar el resultado.
+- **Repite ventas y gastos** con plantillas. Guarda productos sueltos o kits y reconoce cada uno por su foto.
+- **Corrige un pedido** antes de recibirlo, añade notas internas y recupera ventas, compras o gastos desde la [papelera](docs/guias/papelera.md). Para deshacer una eliminación, pulsa **Ctrl+Z** en los primeros 30 segundos.
+- **Protege el acceso** con una contraseña opcional, bloqueo por inactividad y código de recuperación. Los respaldos completos se guardan cifrados.
+
+![Ventas registradas con fila de ingreso, filtros por columna y saldos de Papel y Punto](docs/capturas/papeleria/hoja-ventas.png)
+
+[Cómo usar la hoja de ventas](docs/guias/hoja-de-ventas.md) · [Cómo ampliar un pedido](docs/guias/compras.md) · [Recorrido completo con capturas](docs/capturas/papeleria/README.md)
 
 ## Qué puedes hacer
 
@@ -38,6 +49,65 @@ Las comisiones y los envíos registrados en las ventas se reflejan en Gastos par
 no tener que introducirlos otra vez. Las reglas de costos de compra pueden
 configurarse por subtipo, con excepciones por producto.
 
+## Registro de ventas y fotos en cotizaciones
+
+En **Configuración → Ventas → Registro** puedes mostrar u ocultar el formulario
+de nueva venta, la tabla **Ventas registradas** y las **Plantillas**. Las tres
+opciones vienen activadas. Inicio y el atajo de nueva venta abren la primera
+opción activa en ese orden. Si ocultas las tres, se desactiva también ese atajo.
+Los movimientos, los datos guardados y las cotizaciones siguen disponibles.
+
+Al agregar productos a una cotización, Nimbo propone la primera foto disponible
+del catálogo. Puedes cambiarla o quitarla antes de guardar. La imagen se guarda
+con la cotización y aparece en la vista previa y en el PDF.
+
+## Plantillas de ventas y gastos
+
+En **Ventas** o **Gastos**, abre **Plantillas** junto al botón de nueva operación.
+El panel sugiere los tres productos o servicios con más unidades vendidas y los
+gastos más frecuentes de los últimos 90 días, según el módulo. Cambia **Mostrar**
+en cada panel o escribe **0** para ver solo las plantillas que guardaste.
+
+- En **Ventas**, elige un producto en **Crea tu primera plantilla** para empezar
+  con el nombre y el precio del catálogo. Si no hay productos o servicios activos,
+  Nimbo abre la ficha para agregar uno. Al guardarlo puedes continuar con la plantilla.
+- En **Productos**, abre un registro nuevo o existente y pulsa **Cargar foto**.
+  Las plantillas usan la primera foto disponible del catálogo según el orden
+  de los productos. Puedes elegir una imagen propia para la plantilla y quitarla
+  cuando quieras volver a la foto del catálogo.
+- La insignia **Kit +2** indica un producto principal y otros dos distintos.
+  Si agregas tres unidades del mismo producto, la tarjeta muestra **3 ud.** sin
+  la insignia de kit.
+- Elige **Crear plantilla** o pulsa **+** junto a una sugerencia. Con **Cargar foto**
+  puedes elegir una imagen PNG, JPG o WebP. El lápiz permite cambiarla o quitarla.
+- Para reutilizar una operación anterior, haz clic derecho en el movimiento.
+  En ventas elige **Editar venta → Guardar como plantilla**. En gastos manuales,
+  elige **Guardar como plantilla**.
+- Una plantilla de venta admite varios productos, cantidades, precios del catálogo
+  o fijos, descuento, IVA, envío, forma de pago y cuenta. En gastos puedes dejar
+  el importe en cero si cambia cada vez.
+
+Al elegir una plantilla se abre el formulario con la fecha de hoy. En ventas,
+el cliente queda en blanco y el cobro sin marcar. En gastos, revisa el estado
+de pago y el valor. Solo se registra la operación al guardar el formulario.
+Las fotos se guardan con el negocio y se incluyen en las copias de seguridad.
+
+![Sugerencias de la papelería y plantillas de kits escolares, dibujo y papel](docs/capturas/papeleria/plantillas.png)
+
+## Atajos de teclado
+
+Desde cualquier módulo, pulsa **F9** para abrir una nueva venta, **F8** para
+un gasto, **F7** para una compra o **F6** para una cotización. El formulario
+se abre sin guardar datos. En algunos portátiles también debes pulsar **Fn**.
+
+Pasa el cursor sobre el botón para consultar la tecla asignada. En
+**Configuración → Sistema → Atajos de teclado** puedes elegir una tecla
+entre F2 y F12 o seleccionar **Sin atajo**. Pulsa **Guardar atajos** para
+aplicar los cambios en este equipo. Para volver a la distribución original,
+pulsa **Restablecer predeterminados** y guarda.
+
+[Ver el menú lateral y los atajos configurables](docs/capturas/papeleria/atajos.png)
+
 ## Novedades de la RC5
 
 - Prepara [cotizaciones](docs/guias/cotizaciones.md) y conviértelas en ventas pendientes, con abono o con pago completo.
@@ -47,7 +117,7 @@ configurarse por subtipo, con excepciones por producto.
 
 [Notas de la RC5](docs/releases/1.0.0-rc.5.md) · [Guía de cartera e inventario](docs/guias/cartera-y-reposicion.md)
 
-## Instalar la RC5
+## Instalar la RC5 publicada
 
 Los paquetes se identifican por sistema y arquitectura. Consulta los archivos disponibles en [GitHub Releases](https://github.com/fandres/nimbo/releases) y verifica su SHA-256.
 
@@ -156,9 +226,39 @@ Antes de actualizar, crea un respaldo completo. No abras una versión antigua
 sobre una base que ya haya sido migrada. La aplicación impide abrir dos instancias
 sobre la misma base local.
 
+En las pruebas finales, los respaldos completos se guardan cifrados en
+archivos `.nimbo`. Conserva la contraseña fuera del equipo. **Verificar copia**
+permite comprobar el archivo sin restaurarlo. Los ZIP anteriores siguen siendo
+compatibles con la restauración.
+
 - [Guía de copias de seguridad y restauración](docs/guias/copias-de-seguridad.md)
 - [Guía de informes](docs/guias/informes.md)
 - [Alcance y validación de la primera beta](docs/releases/primera-beta.md)
+
+### Contraseña y bloqueo de pantalla
+
+![Configuración de seguridad con buscador, menú lateral y opciones de bloqueo](docs/capturas/papeleria/seguridad.png)
+
+En **Configuración → Sistema → Seguridad**, elige **Activar contraseña**. Usa una frase de
+12 a 256 caracteres. Guarda el código de recuperación en un lugar seguro fuera
+del equipo y confirma que lo guardaste. Si lo exportas a un archivo de texto,
+cualquiera que pueda leerlo podrá restablecer tu contraseña.
+
+- La contraseña y el bloqueo automático vienen desactivados. Con la contraseña
+  activa puedes bloquear Nimbo con **Ctrl+L** o **Bloquear ahora**.
+- Activa **Bloquear por inactividad** y elige entre 1 y 1440 minutos. La opción
+  propone 15 minutos. Los formularios quedan abiertos al bloquear la sesión.
+- La pantalla muestra el nombre y el logo del negocio. **Cargar imagen** permite
+  elegir otra foto solo para esta pantalla. **Usar logo** restablece la original.
+- Si olvidas la contraseña, elige **Olvidé mi contraseña**, introduce el código y
+  define una nueva. Al confirmar, el código anterior caduca. Guarda el nuevo.
+  Si pierdes el código y recuerdas la contraseña, usa **Renovar código**.
+
+El bloqueo protege el acceso desde Nimbo en este equipo. Quien tenga acceso
+directo a los archivos de tu cuenta del sistema podría leer la base SQLite y
+los adjuntos, que siguen sin cifrar. La protección de inicio se configura por
+equipo y queda fuera de las copias. Para restaurar un archivo `.nimbo` necesitas
+la contraseña independiente del respaldo.
 
 ## Estado y próximos pasos
 
@@ -168,8 +268,8 @@ La rentabilidad depende de la trazabilidad del costo: las existencias sin costo
 conocido no se consideran gratuitas y los costos incompletos se identifican como
 provisionales. El informe es una herramienta de gestión, no una liquidación fiscal.
 
-Entre los pendientes están la contraseña opcional de acceso, códigos de barras,
-lectura asistida de facturas electrónicas.
+Entre los pendientes están el cifrado de la base local, los códigos de barras
+y la lectura asistida de facturas electrónicas.
 Consulta las [notas de futuras versiones](docs/releases/futuras-versiones.md).
 
 ## Ejecutar desde el código fuente
