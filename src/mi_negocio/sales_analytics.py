@@ -18,7 +18,7 @@ def comparison_dates(start, end, today, monthly=False):
 def summarize_sales(rows, lines, previous_rows):
     active={r['id']:r for r in rows if not r['cancelled_at']}
     total=sum(r['total_cents'] for r in active.values());count=len(active)
-    received=sum(r['total_cents'] for r in active.values() if r['received'])
+    received=sum(r.get('received_cents',r['total_cents'] if r['received'] else 0) for r in active.values())
     prior=sum(r['total_cents'] for r in previous_rows if not r['cancelled_at'])
     products={};services={}
     for line in lines:
@@ -28,7 +28,7 @@ def summarize_sales(rows, lines, previous_rows):
         item=group.setdefault(key,dict(id=key,code=line['code'],name=line['name'],units=0,value=0))
         item['units']+=line['quantity'];item['value']+=line.get('line_total_cents',line['quantity']*line['unit_price_cents'])
     return dict(total=total,count=count,average=(2*total+count)//(2*count) if count else 0,
-                received=received,pending=total-received,pending_count=sum(not r['received'] for r in active.values()),
+                received=received,pending=total-received,pending_count=sum(r.get('pending_cents',0 if r['received'] else r['total_cents'])>0 for r in active.values()),
                 commissions=sum(r['actual_commission_cents'] for r in active.values()),
                 estimated_count=sum(not r['received'] and r['commission_cents']>0 for r in active.values()),
                 shipping_cost=sum(r['shipping_cost_cents'] for r in active.values()),

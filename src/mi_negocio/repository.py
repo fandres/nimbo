@@ -11,6 +11,8 @@ from .catalog import Product, ValidatedProduct
 from .storage import StorageError, DuplicateCodeError
 from .database import open_database
 
+_KEEP_PHOTO = object()
+
 
 class CatalogRepository:
     def __init__(self, path: Path):
@@ -90,7 +92,25 @@ class CatalogRepository:
             if cursor.rowcount != 1:
                 raise StorageError('La opción ya no existe. Vuelve a abrir la lista.')
 
-    def create(self, data: ValidatedProduct) -> Product:
+    def photos(self, product_ids) -> dict[int, bytes]:
+        ids = list(dict.fromkeys(product_ids))
+        images = {}
+        with self._operation():
+            for start in range(0, len(ids), 500):
+                chunk = ids[start:start + 500]
+                marks = ','.join('?' for _ in chunk)
+                images.update(self.connection.execute(
+                    f'SELECT product_id,photo FROM product_photos WHERE product_id IN ({marks})', chunk))
+        return images
+
+    def _set_photo(self, product_id, photo):
+        if photo is None:
+            self.connection.execute('DELETE FROM product_photos WHERE product_id=?', (product_id,))
+        else:
+            self.connection.execute('''INSERT INTO product_photos(product_id, photo) VALUES (?,?)
+                ON CONFLICT(product_id) DO UPDATE SET photo=excluded.photo''', (product_id, photo))
+
+    def create(self, data: ValidatedProduct, *, photo: bytes | None = None) -> Product:
         now = datetime.now(timezone.utc).isoformat()
         with self._operation():
             brand_id = self._option_id('brand', data.brand)
@@ -99,10 +119,12 @@ class CatalogRepository:
                 'INSERT INTO products (code,name,kind,price_cop_cents,active,created_at,updated_at,brand_id,subtype_id) VALUES (?,?,?,?,?,?,?,?,?)',
                 (*self._values(data), now, now, brand_id, subtype_id),
             )
+            if photo is not None:
+                self._set_photo(cursor.lastrowid, photo)
             row = self.connection.execute(self.SELECT_PRODUCTS + ' WHERE p.id=?', (cursor.lastrowid,)).fetchone()
         return self._product(row)
 
-    def update(self, product_id: int, data: ValidatedProduct) -> Product:
+    def update(self, product_id: int, data: ValidatedProduct, *, photo=_KEEP_PHOTO) -> Product:
         with self._operation():
             self.connection.execute('BEGIN IMMEDIATE')
             previous=self.connection.execute('SELECT kind FROM products WHERE id=?',(product_id,)).fetchone()
@@ -116,6 +138,8 @@ class CatalogRepository:
             )
             if cursor.rowcount != 1:
                 raise StorageError('El registro ya no existe. Actualiza el catálogo.')
+            if photo is not _KEEP_PHOTO:
+                self._set_photo(product_id, photo)
             row = self.connection.execute(self.SELECT_PRODUCTS + ' WHERE p.id=?', (product_id,)).fetchone()
         return self._product(row)
 

@@ -1,3 +1,4 @@
+from .selection import selected_row
 """Editor de cargos y campos cambiarios reutilizables, sin guardar en SQLite."""
 from dataclasses import replace
 from datetime import date
@@ -127,9 +128,17 @@ class PurchaseCostEditor(QWidget):
         self.description=note('Cada cargo conserva su importe original y su tasa de cambio.'); root.addWidget(self.description)
         self.table=table(['Concepto','Original','Costo · COP']); root.addWidget(self.table,1)
         row=QHBoxLayout()
+        self.selection_buttons=[]
         for title,callback in [('+ Agregar costo',lambda:self.open_editor()),('Editar',self.edit_selected),('Quitar',self.remove_selected)]:
             button=QPushButton(title); button.clicked.connect(callback); row.addWidget(button)
+            if title in ('Editar','Quitar'):self.selection_buttons.append(button);button.setEnabled(False)
         root.addLayout(row); self.table.cellDoubleClicked.connect(self.edit_selected)
+        self.table.itemSelectionChanged.connect(self.update_actions)
+
+    def update_actions(self):
+        row=selected_row(self.table);valid=0<=row<len(self.row_costs)
+        self.selection_buttons[0].setEnabled(valid)
+        self.selection_buttons[1].setEnabled(valid and self.row_costs[row] is not None)
 
     def costs(self): return tuple(self._costs)
 
@@ -203,14 +212,14 @@ class PurchaseCostEditor(QWidget):
         self.changed.emit()
 
     def edit_selected(self,*args):
-        row=self.table.currentRow()
+        row=selected_row(self.table)
         if 0<=row<len(self.row_costs):
-            self.open_editor(self.row_costs[row])
+            self.open_editor(self.row_costs[row], focus_amount=True)
             if self.row_costs[row] is None:
                 self.dialog.category.setCurrentIndex(self.dialog.category.findData(self.row_categories[row]))
 
     def remove_selected(self):
-        row=self.table.currentRow()
+        row=selected_row(self.table)
         if 0<=row<len(self.row_costs) and self.row_costs[row] is not None:
             removed=self._costs.pop(self.row_costs[row])
             self._clear_empty_registered(removed.category)
@@ -228,7 +237,7 @@ class PurchaseCostEditor(QWidget):
         target=self.progress.editors[category]
         target.setCurrentIndex(target.findData('recorded'))
 
-    def open_editor(self,index=None):
+    def open_editor(self,index=None,*,focus_amount=False):
         if self.dialog and self.dialog.isVisible(): self.dialog.raise_(); return
         self.dialog=CostDialog(self._costs[index] if index is not None else None,self,categories=self.categories)
         dialog=self.dialog
@@ -246,4 +255,7 @@ class PurchaseCostEditor(QWidget):
             if previous:self._clear_empty_registered(previous)
             self._record_cost(dialog.result_cost.category)
             self.refresh()
-        dialog.accepted.connect(applied); dialog.show()
+        dialog.accepted.connect(applied)
+        if focus_amount:
+            dialog.amount.setFocus(Qt.OtherFocusReason)
+        dialog.show()

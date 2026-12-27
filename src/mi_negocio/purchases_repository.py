@@ -1,12 +1,13 @@
 """Pedidos y costos; escritura atómica e historial anterior a cada corrección."""
 from .purchases import line_original_total, line_vat_cop, line_base_cop, apply_invoice_vat
 from dataclasses import asdict
-from datetime import datetime, timezone, date
+from datetime import datetime, timezone, date, time, timedelta
 from decimal import Decimal
 import json
 from .purchases import definitions_for
 from .purchase_concepts import default_definitions
 from .purchases import calculate_purchase_totals, convert_to_cop, PurchasesFilter
+from .operation_trash import OperationTrash, next_id
 from .storage import operation, StorageError
 from .purchase_receipts_repository import current_receipt
 from .purchases import PurchaseDraft, PurchaseLineInput, PurchaseCostInput
@@ -21,9 +22,49 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def edit_deadline(row, policy):
+    """Instante exclusivo. Una fecha de factura anterior no acorta el plazo de registro."""
+    registered = datetime.fromisoformat(row['created_at']).astimezone(timezone.utc)
+    if policy['mode'] == 'hours24':
+        return registered + timedelta(hours=24)
+    count = policy['days'] if policy['mode'] == 'days' else 1
+    last = registered.astimezone().date() + timedelta(days=count)
+    return datetime.combine(last, time.min).astimezone(timezone.utc)
+
+
+def remaining_edit_time(row, policy):
+    return edit_deadline(row, policy) - datetime.fromisoformat(now())
+
+
 class PurchasesRepository:
     def __init__(self, connection):
         self.connection = connection
+        self.trash = OperationTrash(connection, 'purchase')
+
+    def edit_policy(self):
+        with operation(self.connection):
+            return dict(self.connection.execute('SELECT mode,days FROM purchase_edit_policy WHERE id=1').fetchone())
+
+    def set_edit_policy(self, mode, days):
+        if mode not in ('end_day', 'hours24', 'days') or type(days) is not int or not 1 <= days <= 365:
+            raise StorageError('Elige un plazo de edición válido, de 1 a 365 días.')
+        with operation(self.connection):
+            self.connection.execute('UPDATE purchase_edit_policy SET mode=?,days=? WHERE id=1', (mode, days))
+
+    def update_note(self, purchase_id, text, *, expected_revision):
+        with operation(self.connection):
+            previous = self._editable(purchase_id, expected_revision)
+            text = text.strip()
+            if text == previous['internal_note']:
+                return previous
+            self._snapshot(previous)
+            self.connection.execute('UPDATE purchases SET internal_note=?,revision=revision+1,updated_at=? WHERE id=?',
+                                    (text, now(), purchase_id))
+            return self._get(purchase_id)
+
+    def delete(self, key, *, expected_revision):
+        with operation(self.connection):
+            self.trash._store(self._get(key), expected_revision)
 
     def _get(self, purchase_id):
         row = self.connection.execute('SELECT * FROM purchases WHERE id=?', (purchase_id,)).fetchone()
@@ -103,24 +144,34 @@ class PurchasesRepository:
                  cost.converted_on.isoformat() if cost.converted_on else None,
                  convert_to_cop(cost.amount_cents, cost.currency, cost.exchange_rate)))
 
-    def create(self, draft, *, request_id):
-        payload = serialized(asdict(draft))
+    def create(self, draft, *, request_id, contact_id=None, internal_note=''):
+        request = asdict(draft)
+        internal_note = internal_note.strip()
+        if internal_note:
+            request['internal_note'] = internal_note
+        payload = serialized(request)
         if not request_id:
             raise StorageError('Falta el identificador de guardado.')
         with operation(self.connection):
+            self.trash.check_request(request_id)
             existing = self.connection.execute('SELECT id,request_payload FROM purchases WHERE request_id=?', (request_id,)).fetchone()
             if existing:
                 if normalized_payload(existing['request_payload']) != normalized_payload(payload):
                     raise StorageError('Esta solicitud ya se guardó con otros datos. Abre la compra para corregirla.')
+                from .contacts import ContactsRepository
+                ContactsRepository(self.connection).check_replay('supplier',existing['id'],contact_id)
                 return self._get(existing['id'])
             draft = automatic_allocations(apply_invoice_vat(draft))
             calculate_purchase_totals(draft)
             timestamp = now()
-            cursor = self.connection.execute('''INSERT INTO purchases(request_id,request_payload,purchased_on,supplier,reference,
-                costs_complete,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,1,?,?)''',
-                (request_id, payload, draft.purchased_on.isoformat(), draft.supplier.strip(), draft.reference.strip(),
-                 int(draft.costs_complete), timestamp, timestamp))
+            cursor = self.connection.execute('''INSERT INTO purchases(id,request_id,request_payload,purchased_on,supplier,reference,
+                costs_complete,revision,created_at,updated_at,internal_note) VALUES(?,?,?,?,?,?,?,1,?,?,?)''',
+                (next_id(self.connection, 'purchases'), request_id, payload, draft.purchased_on.isoformat(), draft.supplier.strip(), draft.reference.strip(),
+                 int(draft.costs_complete), timestamp, timestamp, internal_note))
             self._write_lines(cursor.lastrowid, draft)
+            from .contacts import ContactsRepository
+            ContactsRepository(self.connection).capture('supplier',cursor.lastrowid,
+                dict(name=draft.supplier,alias=draft.supplier_alias),contact_id)
             return self._get(cursor.lastrowid)
 
     def _editable(self, purchase_id, expected_revision):
@@ -136,9 +187,12 @@ class PurchasesRepository:
         self.connection.execute('INSERT INTO purchase_revisions(purchase_id,revision,changed_at,snapshot) VALUES(?,?,?,?)',
                                 (previous['id'], previous['revision'], now(), serialized(snapshot)))
 
-    def update(self, purchase_id, draft, *, expected_revision):
+    def update(self, purchase_id, draft, *, expected_revision, contact_id=None):
         with operation(self.connection):
             previous = self._editable(purchase_id, expected_revision)
+            if (remaining_edit_time(previous, self.edit_policy()) <= timedelta(0)
+                    and order_details(draft) != order_details(draft_from_record(previous))):
+                raise StorageError('Terminó el plazo para editar el pedido. Revísalo en Configuración → Compras → Permisos.')
             draft = automatic_allocations(apply_invoice_vat(draft))
             calculate_purchase_totals(draft)
             if previous['receipt']:
@@ -153,6 +207,11 @@ class PurchasesRepository:
             self.connection.execute('''UPDATE purchases SET purchased_on=?,supplier=?,reference=?,costs_complete=?,
                 revision=revision+1,updated_at=? WHERE id=?''',
                 (draft.purchased_on.isoformat(), draft.supplier.strip(), draft.reference.strip(), int(draft.costs_complete), now(), purchase_id))
+            if contact_id is not None or draft.supplier.strip()!=previous['supplier']:
+                from .contacts import ContactsRepository
+                self.connection.execute('DELETE FROM contact_purchases WHERE purchase_id=?',(purchase_id,))
+                ContactsRepository(self.connection).capture('supplier',purchase_id,
+                    dict(name=draft.supplier,alias=draft.supplier_alias),contact_id)
             return self._get(purchase_id)
 
     def cancel(self, purchase_id, reason, *, expected_revision):
@@ -181,10 +240,10 @@ class PurchasesRepository:
         if filters.cancelled is not None:
             where.append('p.cancelled_at IS ' + ('NOT NULL' if filters.cancelled else 'NULL'))
         if filters.query.strip():
-            where.append('''(instr(casefold(p.supplier),?)>0 OR instr(casefold(p.supplier_alias),?)>0 OR instr(casefold(p.reference),?)>0 OR EXISTS(
+            where.append('''(instr(casefold(p.supplier),?)>0 OR instr(casefold(p.supplier_alias),?)>0 OR instr(casefold(p.reference),?)>0 OR instr(casefold(p.internal_note),?)>0 OR EXISTS(
                 SELECT 1 FROM purchase_lines l WHERE l.purchase_id=p.id AND
                 (instr(casefold(l.code),?)>0 OR instr(casefold(l.name),?)>0)))''')
-            values.extend([filters.query.strip().casefold()]*5)
+            values.extend([filters.query.strip().casefold()]*6)
         with operation(self.connection):
             keys = self.connection.execute('SELECT p.id FROM purchases p' + (' WHERE '+' AND '.join(where) if where else '') +
                                            ' ORDER BY p.purchased_on DESC,p.id DESC', values).fetchall()
@@ -207,6 +266,15 @@ class PurchasesRepository:
             for row in rows:
                 unique.setdefault(row[0].strip().casefold(), row[0].strip())
             return sorted(unique.values(), key=str.casefold)
+
+
+def order_details(draft):
+    # Los costos adicionales, su distribución y la guía pueden llegar días después.
+    lines = tuple((line.line_id, line.product_id, line.quantity, line.unit_cost_cents,
+                   line.total_cost_cents, line.currency, line.exchange_rate, line.converted_on,
+                   line.vat_enabled, line.vat_rate, line.vat_included) for line in draft.lines)
+    return (draft.purchased_on, draft.supplier.strip(), draft.supplier_alias.strip(), draft.reference.strip(),
+            draft.invoice_vat_enabled, draft.invoice_vat_rate, lines)
 
 
 def normalized_payload(payload):

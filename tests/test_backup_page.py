@@ -14,8 +14,9 @@ def test_daily_backup_opt_in_and_portable_preferences(qtbot,tmp_path,monkeypatch
     prefs.configure(True,tmp_path/'copies');assert prefs.due()
     c=CatalogRepository(tmp_path/'data'/'catalog.sqlite3')
     page=BackupPage(c.connection,preferences=prefs);qtbot.addWidget(page)
-    page.automatic_backup();assert len(list((tmp_path/'copies').glob('*.zip')))==1
-    page.automatic_backup();assert len(list((tmp_path/'copies').glob('*.zip')))==1
+    monkeypatch.setattr('mi_negocio.ui.backup_page.ask_password', lambda *a: 'prueba de respaldo')
+    page.automatic_backup();assert len(list((tmp_path/'copies').glob('*.nimbo')))==1
+    page.automatic_backup();assert len(list((tmp_path/'copies').glob('*.nimbo')))==1
     assert prefs.due(date.today()+timedelta(days=1))
     prefs.apply({'sales/vat_enabled_default':True})
     assert prefs.export()['sales/vat_enabled_default']

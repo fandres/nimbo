@@ -1,4 +1,5 @@
 """Gastos integrados: resumen visual, movimientos y préstamos."""
+from .operation_trash import install_trash, operation_menu
 from .attachments_dialog import attachment_button, with_attachment
 from dataclasses import replace
 from decimal import Decimal,ROUND_HALF_UP
@@ -34,12 +35,18 @@ from .quick_entry_dialog import QuickEntryDialog, PendingEntries, quick_button
 class ExpensesPage(QWidget):
     changed=Signal()
     open_sale=Signal(int)
+    permissions_requested=Signal()
     opening_failed=Signal(str)
     def __init__(self,repository,settings,parent=None):
         super().__init__(parent);self.repository=repository;self.settings=settings;self.dialog=None;self.rows=[];self.summary_data={};self.filtered_summary={}
         root=QVBoxLayout(self);root.setContentsMargins(24,18,24,14);root.setSpacing(10)
         header=QHBoxLayout();header.addWidget(note('Gastos','heading'));header.addWidget(note('Controla en qué se va tu dinero.'),1)
+        install_trash(self, repository, root, header, self._saved)
+        self.monthly_button=QPushButton('Gastos del mes');header.addWidget(self.monthly_button);self.monthly_button.clicked.connect(self.open_monthly)
         self.quick=quick_button();header.addWidget(self.quick);self.quick.clicked.connect(lambda:self.open_quick())
+        from .operation_templates import TemplateButton
+        self.template_button = TemplateButton(self, 'expense')
+        header.addWidget(self.template_button)
         self.new_button=QPushButton('+ Nuevo gasto');self.new_button.setObjectName('primary');self.new_button.clicked.connect(self.open_new_expense);header.addWidget(self.new_button);root.addLayout(header)
         self.tabs=QTabWidget();self.tabs.setObjectName('expensesTabs');root.addWidget(self.tabs,1)
         self.summary_page=QWidget();self.movements_page=QWidget();self.loans=LoansPage(LoansRepository(repository.connection),settings)
@@ -82,6 +89,8 @@ class ExpensesPage(QWidget):
         for col,width in [(0,100),(2,160),(3,115),(4,95),(5,150),(6,155)]:self.table.horizontalHeader().setSectionResizeMode(col,QHeaderView.Fixed);self.table.setColumnWidth(col,width)
         self.table.verticalHeader().setDefaultSectionSize(76);movements.addWidget(self.table,1);self.count=note('');movements.addWidget(self.count)
         self.quick_pending=PendingEntries(repository.connection,'expenses');movements.addWidget(self.quick_pending);self.quick_pending.open_requested.connect(self.open_quick)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self.context_menu)
         self.table.cellDoubleClicked.connect(self.open_selected)
         self.error=note('','error');root.addWidget(self.error)
         self.tabs.currentChanged.connect(self._tab_changed)
@@ -89,7 +98,22 @@ class ExpensesPage(QWidget):
         self.loans.changed.connect(self._saved)
         self.refresh_options();self.refresh();self._tab_changed(0)
 
+    def open_monthly(self):
+        if self.dialog and self.dialog.isVisible():
+            self.dialog.raise_()
+            return
+        from .monthly_expense_dialog import MonthlyExpenseDialog
+        try:
+            self.dialog=MonthlyExpenseDialog(self.repository.connection,self.settings,self.window())
+            self.dialog.saved.connect(self._saved)
+            self.dialog.show()
+        except StorageError as error:
+            self.error.setText(str(error))
+            self.opening_failed.emit(str(error))
+
     def refresh_options(self):
+        from ..monthly_expenses import MonthlyExpenses
+        self.monthly_button.setVisible(MonthlyExpenses(self.repository.connection).enabled())
         try:
             for combo in (self.account,self.category,self.platform):combo.blockSignals(True)
             account,category=self.account.currentData(),self.category.currentData();self.account.clear();self.category.clear()
@@ -181,11 +205,20 @@ class ExpensesPage(QWidget):
             self.table.item(i,4).setForeground(QColor('#8995aa' if row['cancelled'] else '#137844' if row['paid'] else '#975d00'))
             label='Ver tarjeta' if row['origin']=='card' else 'Ver venta' if row['origin']=='sale' else 'Ver préstamo' if row['origin']=='loan' else 'Ver historial' if row['cancelled'] else 'Editar' if row['paid'] else 'Marcar pagado'
             button=QPushButton(label)
+            button.setStyleSheet('font-size: 12px; padding: 7px 10px;')
+            button.setSizePolicy(QSizePolicy.Minimum,QSizePolicy.Fixed)
+            button.setToolTip(label)
             if row['origin']=='manual' and not row['paid'] and not row['cancelled']:button.setObjectName('primary')
             button.clicked.connect(lambda checked=False,r=row:self.open_row(r,mark_paid=r['origin']=='manual' and not r['paid'] and not r['cancelled']))
             kind={'manual':'expense','sale':'sale','loan':'loan_payment','card':'card_charge'}[row['origin']]
             key=row['order_id'] if row['origin'] in ('loan','card') else row['source_id']
-            self.table.setCellWidget(i,6,with_attachment(button,self.repository.connection,kind,key))
+            actions=with_attachment(button,self.repository.connection,kind,key)
+            actions.layout().setContentsMargins(4,0,4,0)
+            actions.layout().setAlignment(Qt.AlignVCenter)
+            self.table.setCellWidget(i,6,actions)
+            actions.ensurePolished()
+            # Allow for the table item's padding as well as both buttons.
+            self.table.setColumnWidth(6,max(self.table.columnWidth(6),actions.sizeHint().width()+24))
         self.count.setText(('Comisiones: '+self.platform.currentText()+' · ' if self.platform.currentData() is not None else '')+self.date_basis.currentText()+' · '+f"{self.filtered_summary['count']} gastos vigentes · {sum(r['cancelled'] for r in self.rows)} anulados (no suman al total). Doble clic para ver o editar.")
 
     def show_all_movements(self):
@@ -193,6 +226,15 @@ class ExpensesPage(QWidget):
 
     def open_recent(self,row,*args):
         if 0<=row<len(self.recent_rows):self.open_row(self.recent_rows[row])
+    def context_menu(self, pos):
+        index = self.table.rowAt(pos.y())
+        if 0 <= index < len(self.rows):
+            self.table.selectRow(index)
+            row = self.rows[index]
+            menu = operation_menu(self, self.repository, row, lambda: self.open_row(row))
+            menu.exec(self.table.viewport().mapToGlobal(pos))
+            menu.deleteLater()
+
     def open_selected(self,row,*args):
         if 0<=row<len(self.rows):self.open_row(self.rows[row])
     def open_row(self,row,mark_paid=False):
@@ -219,9 +261,14 @@ class ExpensesPage(QWidget):
         self.dialog.saved.connect(self._saved);self.dialog.show()
 
     def open_new_expense(self):self._open_dialog()
-    def _open_dialog(self,key=None,mark_paid=False):
+    def _open_dialog(self,key=None,mark_paid=False,*,template=None):
         if self.dialog and self.dialog.isVisible():self.dialog.raise_();return
         try:
-            self.dialog=ExpenseDialog(self.repository,self.settings,self.window(),key,mark_paid);self.dialog.saved.connect(self._saved);self.dialog.finished.connect(lambda *args:self._saved());self.dialog.show()
+            self.dialog=ExpenseDialog(self.repository,self.settings,self.window(),key,mark_paid)
+            if template:
+                self.dialog.apply_template(template)
+            self.dialog.deleted.connect(self.undo.offer)
+            self.dialog.finished.connect(self._saved)
+            self.dialog.show()
         except StorageError as e:self.error.setText(str(e));self.opening_failed.emit(str(e))
     def _saved(self):self.refresh_options();self.refresh();self.changed.emit()

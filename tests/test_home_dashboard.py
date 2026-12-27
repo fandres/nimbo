@@ -111,6 +111,8 @@ def test_missing_opening_is_actionable_and_clears_after_configuration(qtbot,tmp_
     c=CatalogRepository(tmp_path/'db');w=MainWindow(c);qtbot.addWidget(w)
     home=w.home_page;money=w.money_page
     assert home.cash_value.text()=='Sin configurar'
+    home.metric_cards[3].click()
+    assert w.pages.currentWidget() is money and money.tabs.currentIndex()==2
     assert 'doble clic' in home.metric_cards[3].toolTip()
     item=money.accounts_table.item(0,4)
     assert 'saldo inicial' in item.toolTip()
@@ -119,11 +121,19 @@ def test_missing_opening_is_actionable_and_clears_after_configuration(qtbot,tmp_
     assert isinstance(money.dialog,OpeningDialog)
     money.dialog.close()
     repository=MoneyRepository(c.connection)
+    repository.set_opening(1,date.today(),0)
+    w.navigate('home');home.refresh_summary()
+    assert home.snapshot['money']['missing']>0
+    home.metric_cards[3].click()
+    assert money.tabs.currentIndex()==2
     for account in repository.balances():
-        repository.set_opening(account['id'],date.today(),0)
+        if not account['configured']:
+            repository.set_opening(account['id'],date.today(),0)
     money.updated();home.refresh_summary()
     assert 'Sin configurar' not in home.cash_value.text()
     assert home.cash_detail.styleSheet()==''
     assert money.accounts_table.item(0,4).toolTip()==''
     assert money.configure_balances.isHidden()
+    w.navigate('home');home.metric_cards[3].click()
+    assert w.pages.currentWidget() is money and money.tabs.currentIndex()==0
     w.close();c.close()

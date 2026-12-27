@@ -22,8 +22,8 @@ def test_certificate_copies_isolated_and_restored(tmp_path):
     assert not attachments.list('retention_certificate',other)
     assert repo.list(date(2026,1,1),date(2026,12,31))[0]['status']=='pending'
     with pytest.raises(StorageError):attachments.add('retention_certificate',key,tmp_path/'file.xml')
-    create_backup(cat.connection,tmp_path/'copy.zip',{})
-    unpack_backup(tmp_path/'copy.zip',tmp_path/'restore')
+    create_backup(cat.connection,tmp_path/'copy.nimbo',{}, password='prueba de respaldo')
+    unpack_backup(tmp_path/'copy.nimbo',tmp_path/'restore', password='prueba de respaldo')
     restored=CatalogRepository(tmp_path/'restore'/'catalog.sqlite3')
     new=RetentionCertificatesRepository(restored.connection)
     assert new.document_owner(2026,'id:900-1')==key
@@ -100,5 +100,5 @@ def test_certificate_documents_migration_rolls_back(tmp_path,monkeypatch):
         assert not c.execute("SELECT name FROM sqlite_master WHERE name='retention_certificate_documents'").fetchone()
     monkeypatch.setattr(module,'migrate_certificate_documents',original)
     cat=CatalogRepository(tmp_path/'db')
-    assert cat.connection.execute('PRAGMA user_version').fetchone()[0]==29
+    assert cat.connection.execute('PRAGMA user_version').fetchone()[0] == 50
     cat.close()

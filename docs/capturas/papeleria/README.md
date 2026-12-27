@@ -1,14 +1,14 @@
 # Papel y Punto: recorrido de demostración
 
-Datos ficticios de una papelería pequeña. Capturas del 14/12/2026, interfaz real
-de Nimbo 1.0.0-rc.5 a 1440 × 1000, sin retocar valores ni utilizar información del negocio real.
+Datos ficticios de una papelería pequeña. Capturas del 26/12/2026, interfaz real
+de las pruebas finales posteriores a la RC5, con la ventana principal a 1440 × 1000, sin retocar valores ni utilizar información del negocio real.
 
-La historia abarca de julio al 14 de diciembre de 2026 e incluye 174 ventas, seis compras recibidas y
+La historia abarca de julio al 26 de diciembre de 2026 e incluye 174 ventas, seis compras recibidas y
 pagadas, ocho productos, dos servicios y 36 gastos en seis categorías. Hay meses
 fuertes y flojos, dos ventas por cobrar, dos gastos pendientes y una fila de gasto
 por completar. Los saldos parten de $8.000.000 en banco y $500.000 en efectivo.
 
-Hasta el 14 de diciembre, las ventas del mes sumaron $1.135.200. La mercancía vendida costó $680.400. Del margen de $454.800 se descontaron $641.000 en gastos, con una pérdida de $186.200. El dinero disponible es $3.867.400 y los
+Hasta el 26 de diciembre, las ventas del mes sumaron $1.135.200. La mercancía vendida costó $680.400. Del margen de $454.800 se descontaron $641.000 en gastos, con una pérdida de $186.200. El dinero disponible es $3.867.400 y los
 cobros pendientes $30.000. El disponible incluye el capital inicial y los pagos:
 no representa utilidad. Los servicios de meses anteriores no tienen costo directo
 registrado y se muestran como costo incompleto al incluirlos en el informe.
@@ -39,6 +39,16 @@ En el ejemplo, el negocio fijó un objetivo de $1.600.000 en ventas y $480.000 d
 
 ![Existencias después de compras y ventas](inventario.png)
 
+## Resumen y registro de ventas
+
+![Evolución de ventas y productos más vendidos](resumen-ventas.png)
+
+![Registro de ventas en tabla y filtros](hoja-ventas.png)
+
+Para esta captura se crearon tres plantillas de ejemplo. Los dos kits incluyen tres productos cada uno.
+
+![Plantillas de la papelería](plantillas.png)
+
 ## Historial de ventas
 
 ![Historial de ventas](ventas.png)
@@ -59,3 +69,10 @@ En el ejemplo, el negocio fijó un objetivo de $1.600.000 en ventas y $480.000 d
 
 ![Margen y resultado después de gastos](rentabilidad.png)
 
+
+
+## Configuración
+
+![Atajos personalizables](atajos.png)
+
+![Acceso y bloqueo de pantalla](seguridad.png)

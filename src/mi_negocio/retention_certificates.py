@@ -40,21 +40,34 @@ class RetentionCertificatesRepository:
             raise StorageError('Revisa el período del informe de retenciones.')
         if status is not None and status not in STATUSES:
             raise StorageError('Selecciona un estado de certificado válido.')
-        rows=self.sales.list_sales(SalesFilter(start=start,end=end,has_withholding=True,cancelled=False))
+        rows=self.sales.list_sales(SalesFilter(has_withholding=True,cancelled=False))
         with operation(self.connection):
             saved={(r['year'],r['customer_key']):dict(r) for r in self.connection.execute('SELECT * FROM retention_certificates WHERE year BETWEEN ? AND ?',(start.year,end.year))}
         groups={}
-        for sale in rows:
-            year=date.fromisoformat(sale['sold_on']).year;key=customer_key(sale)
-            group=groups.setdefault((year,key),dict(year=year,customer_key=key,
-                name=sale['customer_name'],identification=sale['customer_identification'],
-                missing_identification=not sale['customer_identification'].strip(),
-                sales=[],withholding_cents=0,booked_cents=0,informative_cents=0,
-                status='pending',note='',revision=0,updated_at=''))
-            group['sales'].append(sale)
-            amount=sale['withholding_cents'];group['withholding_cents']+=amount
-            if not sale['withholding_deducted']:group['informative_cents']+=amount
-            elif sale['received']:group['booked_cents']+=amount
+        for original in rows:
+            portions={}
+            if original['payments'] and original['withholding_deducted']:
+                for payment in original['payments']:
+                    if str(start)<=payment['received_on']<=str(end) and payment['withholding_cents']:
+                        year=date.fromisoformat(payment['received_on']).year
+                        value,dates=portions.setdefault(year,[0,[]])
+                        portions[year][0]+=payment['withholding_cents']
+                        dates.append(payment['received_on'])
+            elif str(start)<=original['sold_on']<=str(end):
+                portions[date.fromisoformat(original['sold_on']).year]=[original['withholding_cents'],[]]
+            for year,(amount,dates) in portions.items():
+                sale=dict(original,withholding_cents=amount,paid_withholding_cents=amount if dates else 0,
+                          retention_collection_dates=dates)
+                key=customer_key(sale)
+                group=groups.setdefault((year,key),dict(year=year,customer_key=key,
+                    name=sale['customer_name'],identification=sale['customer_identification'],
+                    missing_identification=not sale['customer_identification'].strip(),
+                    sales=[],withholding_cents=0,booked_cents=0,informative_cents=0,
+                    status='pending',note='',revision=0,updated_at=''))
+                group['sales'].append(sale)
+                group['withholding_cents']+=amount
+                if not sale['withholding_deducted']:group['informative_cents']+=amount
+                else:group['booked_cents']+=sale['paid_withholding_cents']
         needle=query.strip().casefold()
         result=[]
         for identity,group in groups.items():

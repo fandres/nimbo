@@ -7,6 +7,7 @@ import sqlite3
 from .storage import StorageError
 
 OWNERS = {
+    'inventory_outflow': ('inventory_outflows','occurred_on','Inventario'),
     'retention_certificate': ('retention_certificate_documents','year','Retenciones'),
     'expense': ('expenses','spent_on','Gastos'),
     'purchase': ('purchases','purchased_on','Compras'),

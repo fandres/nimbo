@@ -1,5 +1,123 @@
 # Nimbo · mejoras para futuras versiones
 
+## Seguridad y protección de los datos del negocio
+
+Solicitud del 25 de octubre de 2026, ampliada el 15 de diciembre de 2026.
+
+### Respaldos cifrados · validación para la versión estable
+
+Implementados en desarrollo los respaldos completos cifrados, la verificación independiente y la restauración compatible con ZIP anteriores. Consulta la [guía de respaldos](../guias/copias-de-seguridad.md).
+
+Antes de publicar, validar una restauración entre equipos con los paquetes finales y el almacén de contraseñas real en Linux, Windows y macOS, tanto disponible como bloqueado.
+
+### Acceso local · en desarrollo para la 1.0
+
+Se implementaron la contraseña opcional al iniciar, la recuperación mediante
+código de un solo uso y el bloqueo manual o por inactividad. En sistemas POSIX
+se restringen al propietario la carpeta de datos, SQLite, los archivos auxiliares
+y las copias de migración. En Windows se heredan los permisos del perfil.
+
+Antes de publicar, comprobar el bloqueo al suspender el equipo y al volver a
+la sesión, con varias pantallas y diálogos abiertos en cada sistema operativo.
+
+### Otras medidas de seguridad pendientes
+
+- **Documentos adjuntos.** Cifrar las copias de facturas, comprobantes, imágenes
+  y otros archivos que Nimbo guarda al adjuntarlos. Revisar también los archivos
+  temporales de las vistas previas y el tratamiento de los adjuntos existentes.
+- **Base de datos local.** Para una versión posterior a la 1.0, evaluar el cifrado
+  de SQLite, archivos auxiliares y copias de migración, con un procedimiento
+  probado de migración y recuperación de los datos existentes.
+
+Al diseñar la configuración, distinguir el bloqueo de acceso al programa del
+cifrado de los archivos. Explicar al usuario qué protege cada opción.
+
+## Próximas mejoras para el uso diario
+
+14 de diciembre de 2026. **Orden y alcance inicial propuestos**, sin versión asignada.
+
+1. **Descuentos comerciales.** Ya se implementó el [descuento general en ventas
+   y cotizaciones](../guias/descuentos.md). Queda para una ampliación la opción
+   de definir descuentos individuales por producto.
+2. **Estado de cuenta del cliente.** Ya se implementaron el diseño compartido
+   con los comprobantes, el mensaje independiente y la vista previa desde
+   [Contactos → Clientes](../guias/cartera-y-reposicion.md).
+3. **Presupuestos y metas mensuales.** Ya se implementaron las metas de ventas
+   y utilidad, el presupuesto de gastos y sus indicadores opcionales en Inicio.
+   Consulta la [guía de metas mensuales](../guias/metas-mensuales.md).
+
+## Seguimiento de cotizaciones
+
+14 de diciembre de 2026. **Prioridad baja. Aplazado para una versión futura.**
+
+Mantener el flujo actual para quienes preparan pocas cotizaciones. Al retomar
+esta mejora, evaluar los estados de borrador, enviada, aceptada y rechazada,
+la duplicación de propuestas, los avisos de vencimiento, el motivo de rechazo
+y el porcentaje de conversión.
+
+## Plantillas para cotizaciones en PDF
+
+Solicitud del 13 de diciembre de 2026. **Pendiente para una versión futura, sin fecha asignada.**
+
+- Permitir que cada negocio previsualice varias plantillas, elija su favorita y la guarde como predeterminada.
+- Al cambiar de plantilla, conservar el logo, el fondo, los datos de la empresa y del cliente, la foto y las dos secciones de texto de cada cotización.
+
+## Plantillas para comprobantes de venta en PDF
+
+Solicitud del 13 de diciembre de 2026. **Pendiente para una versión futura, sin fecha asignada.**
+
+- Permitir elegir entre varias plantillas y estilos visuales desde
+  **Configuración → General → Mi negocio → Personalizar comprobantes**.
+- Guardar la plantilla preferida del negocio para usarla al generar nuevos comprobantes.
+- Ofrecer un diseño de dos columnas con las **observaciones de esa venta** en una
+  y el **texto personalizado del negocio** en la otra.
+- Respetar la preferencia de mostrar el logo y los saltos de línea del mensaje.
+
+## Devoluciones a proveedores
+
+Decisión del usuario: 4 de diciembre de 2026. **Aplazadas para versiones futuras;
+no desarrollar en la etapa actual, sin versión asignada.**
+
+- Vincular la devolución con la compra original y registrar productos,
+  cantidades, fecha y motivo, conservando el historial.
+- Al retomarlo, definir la salida del inventario y su valoración, la reducción
+  del saldo por pagar o el dinero pendiente de recibir del proveedor.
+- Registrar el reintegro real de dinero por separado y reflejar los efectos
+  en los informes, sin asumir pagos automáticos.
+- Concretar estas reglas antes de implementar. Las devoluciones de clientes
+  existentes son un proceso distinto y conservan su funcionamiento.
+
+## Copia periódica de compras y ventas en PDF
+
+Solicitud del usuario: 4 de diciembre de 2026. **Pendiente para desarrollo futuro;
+no implementar ahora. Desactivada de forma predeterminada.**
+
+- Permitir activar desde Configuración la generación periódica de un informe
+  en PDF con compras y ventas, como copia legible de las operaciones.
+- El usuario podrá elegir el período que abarca cada informe: por ejemplo,
+  último mes, últimos 15 días o un intervalo configurable.
+- Configurar por separado cada cuánto se genera la copia. La frecuencia de
+  generación y el período incluido son dos ajustes distintos.
+- Complementar el respaldo existente: el PDF permite consultar los datos,
+  pero no sustituye la copia de seguridad que permite restaurar el negocio.
+- Al diseñarlo, concretar el destino de los archivos, su identificación por
+  período, la conservación de copias y qué sucede cuando Nimbo está cerrado
+  en el momento programado. Aclarar también mes calendario frente a últimos
+  30 días; estas decisiones quedan pendientes, no se asumen implementadas.
+
+## Perfiles para varios emprendimientos
+
+Solicitud del usuario: 22 de noviembre de 2026. **Desarrollo futuro, sin versión asignada.**
+
+- Permitir que una misma persona administre dos o más emprendimientos desde Nimbo.
+- Agregar un perfil para otro emprendimiento y cambiar entre los perfiles existentes.
+- Mostrar claramente el perfil activo, con su nombre y logo, para identificar dónde se registra cada operación.
+- Mantener separados los datos, documentos, cuentas, inventario y configuración de cada emprendimiento.
+- Al diseñarlo, contemplar respaldos y restauración por perfil, conservar el negocio existente y resolver cambios sin guardar antes de cambiar de perfil.
+- Estos perfiles representan emprendimientos; la administración de usuarios, contraseñas y permisos queda fuera de esta solicitud.
+
+Por ahora solo se registra el pendiente; no se implementa el cambio de perfiles.
+
 ## Arquitectura de módulos opcionales
 
 Acuerdo del usuario: 18 de noviembre de 2026. **Desarrollo futuro, sin versión
@@ -63,21 +181,6 @@ del inventario; no sustituye la confirmación de existencias actuales por modelo
 Antes de implementarla, definir el alcance exacto de cada modalidad y cómo
 permitir cambiarla posteriormente conservando los datos existentes. No hay una
 modalidad predeterminada acordada todavía.
-
-## Seguridad: contraseña opcional de acceso
-
-Solicitud del usuario: 25 de octubre de 2026. **Pendiente para la etapa final
-del desarrollo; no implementar ahora.**
-
-- Permitir habilitar o deshabilitar la protección del programa con contraseña
-  desde Configuración.
-- Dejarla **desactivada de forma predeterminada**.
-- Al habilitarla, permitir crear y cambiar la contraseña y solicitarla al
-  abrir Nimbo.
-- Antes de implementarla, definir el cambio/desactivación con verificación de
-  la contraseña actual, su almacenamiento seguro y el procedimiento ante olvido.
-- Definir por separado si se protegerán también los archivos y las copias de
-  seguridad: una clave de acceso a la interfaz no cifra por sí sola esos datos.
 
 ## Costos adicionales propios de cada emprendimiento
 

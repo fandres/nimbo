@@ -11,9 +11,9 @@ def test_round_trip_database_documents_and_preferences(tmp_path):
     (root/'Documentos'/'2026').mkdir(parents=True)
     (root/'Documentos'/'2026'/'receipt.pdf').write_bytes(b'%PDF-test')
     (root/'logo.png').write_bytes(b'logo')
-    target=tmp_path/'backup.zip'
-    create_backup(c.connection,target,{'sales/vat_enabled_default':True})
-    dest=tmp_path/'unpacked';manifest=unpack_backup(target,dest)
+    target=tmp_path/'backup.nimbo'
+    create_backup(c.connection,target,{'sales/vat_enabled_default':True}, password='prueba de respaldo')
+    dest=tmp_path/'unpacked';manifest=unpack_backup(target,dest, password='prueba de respaldo')
     assert manifest['preferences']=={'sales/vat_enabled_default':True}
     assert (dest/'Documentos'/'2026'/'receipt.pdf').read_bytes()==b'%PDF-test'
     copy=CatalogRepository(dest/'catalog.sqlite3')
@@ -26,24 +26,28 @@ def test_wal_and_missing_active_document(tmp_path):
     c=CatalogRepository(tmp_path/'data'/'catalog.sqlite3')
     c.connection.execute('PRAGMA journal_mode=WAL')
     c.create(validate_product(ProductInput('W','WAL','product','200')))
-    create_backup(c.connection,tmp_path/'wal.zip',{})
-    unpack_backup(tmp_path/'wal.zip',tmp_path/'out')
+    create_backup(c.connection,tmp_path/'wal.nimbo',{}, password='prueba de respaldo')
+    unpack_backup(tmp_path/'wal.nimbo',tmp_path/'out', password='prueba de respaldo')
     with sqlite3.connect(tmp_path/'out'/'catalog.sqlite3') as db:
         assert db.execute('SELECT name FROM products').fetchone()[0]=='WAL'
     c.connection.execute("INSERT INTO attachments(owner_kind,owner_id,original_name,relative_path,created_at) VALUES('purchase',1,'missing','2026/missing.pdf','now')");c.connection.commit()
-    with pytest.raises(BackupError,match='Falta un documento'):create_backup(c.connection,tmp_path/'bad.zip',{})
-    assert not (tmp_path/'bad.zip').exists();c.close()
+    with pytest.raises(BackupError,match='Falta un documento'):create_backup(c.connection,tmp_path/'bad.nimbo',{}, password='prueba de respaldo')
+    assert not (tmp_path/'bad.nimbo').exists();c.close()
 
 
-@pytest.mark.parametrize('attack',['hash','traversal','duplicate','future','extra','limit'])
+@pytest.mark.parametrize('attack',['hash','traversal','duplicate','future','extra','limit','metadata'])
 def test_rejects_damaged_or_unsafe_archives(tmp_path,attack,monkeypatch):
     import zipfile,json,warnings
     import mi_negocio.backup_archive as module
     c=CatalogRepository(tmp_path/'data'/'catalog.sqlite3')
-    create_backup(c.connection,tmp_path/'good.zip',{});c.close()
-    with zipfile.ZipFile(tmp_path/'good.zip') as z:entries={n:z.read(n) for n in z.namelist()}
+    create_backup(c.connection,tmp_path/'good.nimbo',{}, password='prueba de respaldo');c.close()
+    from mi_negocio.backup_crypto import authenticated_archive
+    archive = tmp_path / 'good.nimbo'
+    with archive.open('rb') as source, authenticated_archive(source, 'prueba de respaldo', archive.stat().st_size) as plain:
+        with zipfile.ZipFile(plain) as z:entries={n:z.read(n) for n in z.namelist()}
     manifest=json.loads(entries['manifest.json'])
     if attack=='hash':manifest['files']['catalog.sqlite3']['sha256']='0'*64
+    if attack=='metadata':manifest['app_version']='<b>mensaje</b>'
     if attack=='traversal':entries['../escape']=b'bad'
     if attack=='extra':entries['unlisted']=b'bad'
     if attack=='future':manifest['schema_version']=999
@@ -59,8 +63,8 @@ def test_rejects_damaged_or_unsafe_archives(tmp_path,attack,monkeypatch):
 
 
 def test_existing_archive_is_not_overwritten(tmp_path):
-    c=CatalogRepository(tmp_path/'data'/'catalog.sqlite3');target=tmp_path/'backup.zip';target.write_bytes(b'keep')
-    with pytest.raises(BackupError):create_backup(c.connection,target,{})
+    c=CatalogRepository(tmp_path/'data'/'catalog.sqlite3');target=tmp_path/'backup.nimbo';target.write_bytes(b'keep')
+    with pytest.raises(BackupError):create_backup(c.connection,target,{}, password='prueba de respaldo')
     assert target.read_bytes()==b'keep';c.close()
 
 
@@ -72,5 +76,5 @@ def test_reject_incomplete_current_schema(tmp_path):
                       'CREATE TABLE purchases(id)','CREATE TABLE attachments(relative_path,removed_at)',
                       'PRAGMA user_version=29']:db.execute(statement)
     db.commit()
-    with pytest.raises(BackupError,match='estructura'):create_backup(db,tmp_path/'fake.zip',{})
+    with pytest.raises(BackupError,match='estructura'):create_backup(db,tmp_path/'fake.nimbo',{}, password='prueba de respaldo')
     db.close()

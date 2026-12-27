@@ -1,3 +1,4 @@
+from .style import DISABLED_BUTTON_STYLE
 """Independent read-only report filters, preview and atomic PDF export."""
 from calendar import monthrange
 from datetime import date
@@ -142,7 +143,10 @@ class ReportPanel(QWidget):
             field.setAccessibleName(label);self.filter_fields.append(field)
         if kind=='expenses':
             self.date_basis.setAccessibleName('Aplicar período a');self.filter_fields.append(self.date_basis)
-        if kind=='sales':self.state.setItemText(0,'Todos los cobros')
+        if kind=='sales':
+            self.state.setItemText(0,'Todos los cobros')
+            self.state.setItemText(self.state.findData(False),'Sin pagar completamente')
+            self.state.addItem('Recibido parcialmente','partial')
         self.clear_button=QPushButton('Limpiar filtros');self.clear_button.setObjectName('reportLink')
         self.clear_button.clicked.connect(self.clear_filters)
         self.filter_fields.append(self.clear_button)
@@ -340,8 +344,8 @@ class ReportPanel(QWidget):
             filters = [('Período', f'{start:%d/%m/%Y} al {end:%d/%m/%Y}'), ('Cuenta', self.account.currentText()), ('Búsqueda', query or 'Sin búsqueda')]
             if self.kind=='sales':
                 filters += [('Estado de cobro', self.state.currentText()), ('Vigencia', self.validity.currentText()), ('Retención', self.withholding.currentText())]
-                rows = self.sales.list_sales(SalesFilter(start=start, end=end, account_id=account, received=self.state.currentData(), query=query, has_withholding=self.withholding.currentData(), cancelled=self.validity.currentData()))
-                html = build_sales_report(rows, filters)
+                rows = self.sales.list_sales(SalesFilter(start=start, end=end, account_id=account, received=False if self.state.currentData()=='partial' else self.state.currentData(), query=query, has_withholding=self.withholding.currentData(), cancelled=self.validity.currentData(),partial=True if self.state.currentData()=='partial' else None))
+                html = build_sales_report(rows, filters, fields=self.sales.fields.list())
             elif self.kind=='expenses':
                 filters += [('Estado', self.state.currentText()), ('Vigencia', self.validity.currentText()), ('Categoría', self.category.currentText()), ('Plataforma', self.platform.currentText()), ('Fechas aplicadas a', self.date_basis.currentText())]
                 rows = self.expenses.list_movements(ExpenseFilter(start=start, end=end, account_id=account, category_key=self.category.currentData(), paid=self.state.currentData(), query=query, cancelled=self.validity.currentData(), method_id=self.platform.currentData(), date_basis=self.date_basis.currentData()))
@@ -435,7 +439,7 @@ class ReportsPage(QWidget):
         root.addWidget(self.tabs, 1)
         self.tabs.currentChanged.connect(self.refresh)
         self.sync_export()
-        self.setStyleSheet(REPORT_STYLE)
+        self.setStyleSheet(REPORT_STYLE + DISABLED_BUTTON_STYLE)
 
     def sync_export(self):
         if self.panels:

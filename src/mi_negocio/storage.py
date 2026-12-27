@@ -6,6 +6,13 @@ from uuid import uuid4
 class StorageError(Exception):
     pass
 
+class FieldError(StorageError):
+    """A correctable validation failure identified independently of its wording."""
+    def __init__(self, field, message):
+        super().__init__(message)
+        self.field = field
+
+
 class DuplicateCodeError(StorageError):
     pass
 

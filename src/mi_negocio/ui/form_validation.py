@@ -43,12 +43,36 @@ def _polish(field):
 
 def clear_field(field):
     if field.property('invalid'):
+        error = getattr(field, '_validation_message', None)
+        if error is not None:
+            field._validation_message = None
+            if error.text() == field.toolTip():
+                error.clear()
+                error.hide()
         field.setProperty('invalid', False)
         field.setToolTip(field.property('validationOriginalTooltip') or '')
         _polish(field)
 
 
-def check(owner, issues, error=None):
+def mark_field(field, message):
+    if not field.property('invalid'):
+        field.setProperty('validationOriginalTooltip', field.toolTip())
+        field.setProperty('invalid', True)
+        _polish(field)
+    field.setToolTip(message)
+
+
+def show_field_error(owner, exc, error, **fields):
+    """Use the same reveal, scroll and focus rules for errors returned on save."""
+    field = fields.get(exc.field)
+    if field is None or not field.isEnabled():
+        error.setText(str(exc))
+        error.show()
+        return
+    check(owner, [(field, str(exc))], error, clear_message_on_edit=True)
+
+
+def check(owner, issues, error=None, *, clear_message_on_edit=False):
     """Mark every invalid field, reveal/focus the first; never mutate form data."""
     for field in owner.findChildren(QWidget):
         clear_field(field)
@@ -60,7 +84,6 @@ def check(owner, issues, error=None):
         return True
     for field, message in problems:
         if not field.property('validationConnected'):
-            field.setProperty('validationOriginalTooltip', field.toolTip())
             for signal in ('textChanged', 'currentIndexChanged', 'valueChanged', 'dateChanged', 'toggled'):
                 if hasattr(field, signal):
                     getattr(field, signal).connect(lambda *_, w=field: clear_field(w))
@@ -68,10 +91,10 @@ def check(owner, issues, error=None):
             if isinstance(field, QComboBox) and field.isEditable():
                 field.editTextChanged.connect(lambda *_, w=field: clear_field(w))
             field.setProperty('validationConnected', True)
-        field.setProperty('invalid', True)
-        field.setToolTip(message)
-        _polish(field)
+        mark_field(field, message)
     field = problems[0][0]
+    if clear_message_on_edit and len(problems) == 1:
+        field._validation_message = error
     reveal = getattr(field, '_validation_reveal', None)
     if reveal:
         reveal()

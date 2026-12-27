@@ -6,7 +6,7 @@ def test_compact_totals_and_filters(qtbot,tmp_path,monkeypatch):
     cat=CatalogRepository(tmp_path/'db');window=MainWindow(cat);qtbot.addWidget(window)
     page=window.sales_page
     def row(key,total,received,cancelled=False):
-        return dict(id=key,total_cents=total,received=received,cancelled_at='x' if cancelled else None,
+        return dict(id=key,total_cents=total,received=received,received_cents=total if received else 0,pending_cents=0 if received else total,cancelled_at='x' if cancelled else None,
                     commission_cents=0,actual_commission_cents=0,shipping_cost_cents=0,shipping_charged_cents=0,sold_on='2026-01-01',customer_name='Cliente',invoice_ref='',method_name='Efectivo',account_name='Caja')
     monkeypatch.setattr(page.sales,'list_sales',lambda f:[row(1,10000,True),row(2,20000,False),row(3,90000,True,True)])
     page.refresh_sales()

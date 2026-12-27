@@ -1,6 +1,7 @@
 """Inventario por modelo: apertura explícita y movimientos dentro de la transacción."""
 from collections import defaultdict
-from datetime import datetime, timezone
+from uuid import uuid4
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 from .storage import StorageError, operation
@@ -38,25 +39,68 @@ def cancel_sale(connection, sale_id):
     for row in rows:move(connection,row['product_id'],-row['delta'],f'cancel:{sale_id}','cancellation',f'Anulación de venta #{sale_id}')
 
 
-def receipt_in(connection, receipt_id):
+def receipt_in(connection, receipt_id, *, restoring=False):
     if not inventory_state(connection)['initialized']:return
+    key = f'receipt:{receipt_id}'
+    if restoring and connection.execute('SELECT 1 FROM inventory_movements WHERE operation_key=?', (key,)).fetchone():
+        key += ':' + uuid4().hex
+    reason = 'Restauración de recepción' if restoring else 'Recepción'
     for row in connection.execute('SELECT product_id,SUM(quantity) AS qty FROM receipt_lines WHERE receipt_id=? GROUP BY product_id',(receipt_id,)).fetchall():
-        move(connection,row['product_id'],row['qty'],f'receipt:{receipt_id}','receipt',f'Recepción #{receipt_id}')
+        move(connection,row['product_id'],row['qty'],key,'receipt',f'{reason} #{receipt_id}')
 
 
-def reverse_receipt(connection, receipt_id):
+def receipt_reversal_block(connection, receipt_id):
     if not inventory_state(connection)['initialized']:return
     if connection.execute('SELECT 1 FROM inventory_baseline_receipts WHERE receipt_id=?',(receipt_id,)).fetchone():
-        raise StorageError('Esta recepción forma parte del inventario inicial confirmado. Corrige las existencias mediante un ajuste con motivo desde Inventario.')
+        return 'Esta recepción forma parte del inventario inicial confirmado. Corrige las existencias mediante un ajuste con motivo desde Inventario.'
     from .fifo_repository import receipt_has_sales
-    if receipt_has_sales(connection, receipt_id):
-        raise StorageError('Esta recepción respalda ventas vigentes. Corrige o anula esas ventas antes de deshacer la recepción.')
+    if receipt_has_sales(connection, receipt_id, require_full_lot=True):
+        return (f'La recepción #{receipt_id} respalda ventas, salidas o ajustes de inventario. '
+                'Revisa el historial en Inventario. Las unidades de otra compra no pueden sustituir las de esta recepción.')
+
+
+def reverse_receipt(connection, receipt_id, *, trash=False):
+    if not inventory_state(connection)['initialized']:return
+    reason = receipt_reversal_block(connection, receipt_id)
+    if reason:
+        raise StorageError(reason)
     rows=connection.execute('SELECT product_id,delta FROM inventory_movements WHERE operation_key=?',(f'receipt:{receipt_id}',)).fetchall()
-    for row in rows:move(connection,row['product_id'],-row['delta'],f'reverse:{receipt_id}','reversal',f'Reversión de recepción #{receipt_id}')
+    key = f'reverse:{receipt_id}'
+    if trash:
+        key += ':' + uuid4().hex
+    reason = 'Compra en papelera · recepción' if trash else 'Reversión de recepción'
+    for row in rows:
+        move(connection,row['product_id'],-row['delta'],key,'reversal',f'{reason} #{receipt_id}')
 
 
 class InventoryRepository:
     def __init__(self, connection):self.connection=connection
+
+    def set_minimum(self, product_id, quantity):
+        if quantity is not None and (type(quantity) is not int or not 0<=quantity<=999999999):
+            raise StorageError('Indica un mínimo entero entre 0 y 999999999.')
+        with operation(self.connection):
+            if not self.connection.execute("SELECT 1 FROM products WHERE id=? AND kind='product'",(product_id,)).fetchone():
+                raise StorageError('Selecciona un producto, no un servicio.')
+            if quantity is None:
+                self.connection.execute('DELETE FROM inventory_minimums WHERE product_id=?',(product_id,))
+            else:
+                self.connection.execute('INSERT INTO inventory_minimums VALUES(?,?) ON CONFLICT(product_id) DO UPDATE SET minimum_quantity=excluded.minimum_quantity',(product_id,quantity))
+
+    def low_stock(self):
+        with operation(self.connection):
+            if not inventory_state(self.connection)['initialized']:return []
+            rows=[dict(r) for r in self.connection.execute("""
+                SELECT p.id,p.code,p.name,p.active,m.minimum_quantity,COALESCE(SUM(v.delta),0) AS available
+                FROM inventory_minimums m JOIN products p ON p.id=m.product_id
+                LEFT JOIN inventory_movements v ON v.product_id=p.id
+                WHERE p.active=1 AND p.kind='product'
+                GROUP BY p.id HAVING COALESCE(SUM(v.delta),0)<=m.minimum_quantity
+                ORDER BY available,p.name,p.code""")]
+            for row in rows:
+                row['needs_restock']=True
+                row['in_transit']=self.connection.execute('SELECT COALESCE(SUM(l.quantity),0) FROM purchase_lines l JOIN purchases p ON p.id=l.purchase_id WHERE l.product_id=? AND p.cancelled_at IS NULL AND NOT EXISTS(SELECT 1 FROM purchase_receipts r WHERE r.purchase_id=p.id AND r.reversed_at IS NULL)',(row['id'],)).fetchone()[0]
+            return rows
 
     def state(self):
         with operation(self.connection):return inventory_state(self.connection)
@@ -89,12 +133,55 @@ class InventoryRepository:
         with operation(self.connection):
             state=inventory_state(self.connection)
             rows=[dict(r) for r in self.connection.execute("SELECT id,code,name,active FROM products WHERE kind='product' ORDER BY name,code")]
+            minimums=dict(self.connection.execute('SELECT product_id,minimum_quantity FROM inventory_minimums'))
             for row in rows:
+                row['minimum_quantity']=minimums.get(row['id'])
                 row['available']=available(self.connection,row['id']) if state['initialized'] else None
+                row['needs_restock']=bool(row['active'] and row['available'] is not None and row['minimum_quantity'] is not None and row['available']<=row['minimum_quantity'])
                 row['received']=self.connection.execute('SELECT COALESCE(SUM(l.quantity),0) FROM receipt_lines l JOIN purchase_receipts r ON r.id=l.receipt_id WHERE r.reversed_at IS NULL AND l.product_id=?',(row['id'],)).fetchone()[0]
                 row['sold']=self.connection.execute("SELECT -COALESCE(SUM(delta),0) FROM inventory_movements WHERE product_id=? AND kind IN ('sale','cancellation')",(row['id'],)).fetchone()[0]
+                row['sold']-=self.connection.execute('SELECT COALESCE(SUM(l.quantity),0) FROM customer_return_lines l JOIN customer_returns r ON r.id=l.return_id WHERE l.product_id=? AND l.tracked=1 AND r.cancelled_at IS NULL',(row['id'],)).fetchone()[0]
                 row['in_transit']=self.connection.execute('SELECT COALESCE(SUM(l.quantity),0) FROM purchase_lines l JOIN purchases p ON p.id=l.purchase_id WHERE l.product_id=? AND p.cancelled_at IS NULL AND NOT EXISTS(SELECT 1 FROM purchase_receipts r WHERE r.purchase_id=p.id AND r.reversed_at IS NULL)',(row['id'],)).fetchone()[0]
             return rows
+
+    def replenishment(self, days, *, today=None):
+        """Demanda neta por fecha de venta y última modificación física del stock."""
+        if days not in (30, 60, 90):
+            raise StorageError('Selecciona un período de 30, 60 o 90 días.')
+        today = today or date.today()
+        start = today - timedelta(days=days - 1)
+        with operation(self.connection):
+            if not inventory_state(self.connection)['initialized']:
+                raise StorageError('Configura las existencias iniciales para estimar la reposición.')
+            units = dict(self.connection.execute("""
+                WITH returned AS (
+                    SELECT l.sale_line_id, SUM(l.quantity) AS qty
+                    FROM customer_return_lines l JOIN customer_returns r ON r.id=l.return_id
+                    WHERE r.cancelled_at IS NULL GROUP BY l.sale_line_id
+                )
+                SELECT l.product_id, SUM(l.quantity - COALESCE(r.qty, 0))
+                FROM sale_lines l JOIN sales s ON s.id=l.sale_id
+                LEFT JOIN returned r ON r.sale_line_id=l.id
+                WHERE s.cancelled_at IS NULL AND s.sold_on BETWEEN ? AND ?
+                GROUP BY l.product_id
+            """, (start.isoformat(), today.isoformat())))
+            last = dict(self.connection.execute("""
+                SELECT product_id, MAX(date(created_at, 'localtime'))
+                FROM inventory_movements WHERE delta != 0 GROUP BY product_id
+            """))
+            result = []
+            for row in self.rows():
+                if not row['active']:
+                    continue
+                key = row['id']
+                net = units.get(key, 0)
+                demand = (net * 30 + days - 1) // days
+                target = demand + (row['minimum_quantity'] or 0)
+                suggested = max(0, target - row['available'] - row['in_transit'])
+                idle = row['available'] > 0 and bool(last.get(key)) and last[key] < start.isoformat()
+                result.append(dict(row, net_units=net, suggested=suggested,
+                                   last_movement=last.get(key), idle=idle))
+            return sorted(result, key=lambda r: (-r['suggested'], r['name'], r['code']))
 
     def history(self, product_id):
         with operation(self.connection):return [dict(r) for r in self.connection.execute('SELECT * FROM inventory_movements WHERE product_id=? ORDER BY id',(product_id,))]

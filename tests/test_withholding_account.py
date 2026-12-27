@@ -22,8 +22,9 @@ def test_withholding_deposit_account_history_and_cancel(tmp_path):
     assert m.summary(today,today)['incoming']==356167500
     assert next(a for a in m.balances() if a['id']==ret['account_id'])['balance_cents']==9132500
     # Simulates the persisted policy on pre-migration rows.
-    old=s.create(d,request_id='old',expected_method=method,receipt=ReceiptInput(today,1,0))
+    old=s.create(d,request_id='old',expected_method=method)
     c.connection.execute('UPDATE sales SET withholding_deducted=0 WHERE id=?',(old['id'],));c.connection.commit()
+    s.confirm_receipt(old['id'],ReceiptInput(today,1,0))
     assert s.get(old['id'])['deposit_cents']==365300000
     s.cancel(row['id'],'Prueba')
     assert not any(r['account']=='Retenciones de renta' for r in m.movements())
@@ -40,6 +41,9 @@ def test_policy_migration_preserves_old_sales_and_edits_are_atomic(tmp_path):
     today=date.today()
     d=SaleDraft(today,'F',(SaleLineInput(p.id,1,100000),),method.id,1,customer_name='C',has_withholding=True)
     old=s.create(d,request_id='old',expected_method=method,receipt=ReceiptInput(today,1,0))
+    c.connection.execute('DROP TABLE sale_payments')
+    c.connection.execute('DROP TABLE sale_payment_terms')
+    c.connection.execute('DELETE FROM sale_collection_amounts')
     c.connection.execute('ALTER TABLE sales DROP COLUMN withholding_deducted')
     c.connection.execute('PRAGMA user_version=21');c.connection.commit();c.close()
     c=CatalogRepository(path);s=SalesRepository(c.connection);m=MoneyRepository(c.connection)
@@ -52,8 +56,8 @@ def test_policy_migration_preserves_old_sales_and_edits_are_atomic(tmp_path):
     s.save_detail(later['id'],invoice_ref='OK',has_withholding=True,tracking_number='',receipt=ReceiptInput(today,1,100))
     assert s.get(later['id'])['deposit_cents']==97400
     assert sum(r['delta'] for r in m.movements() if r['account']=='Retenciones de renta')==2500
-    s.update_invoice(later['id'],'OK',False)
-    assert not any(r['account']=='Retenciones de renta' for r in m.movements())
+    with pytest.raises(StorageError):s.update_invoice(later['id'],'OK',False)
+    assert sum(r['delta'] for r in m.movements() if r['account']=='Retenciones de renta')==2500
     c.close()
 
 

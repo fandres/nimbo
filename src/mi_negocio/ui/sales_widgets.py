@@ -3,6 +3,7 @@ from PySide6.QtCore import QDate, QEvent, Qt, QPointF, Signal
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QLineEdit, QDateEdit, QComboBox, QLabel, QStyle, QStyleOptionSpinBox
 from ..catalog import ValidationError
+from .amount_format import AmountFormatter, ungroup
 
 
 def amount(value=0):
@@ -77,6 +78,7 @@ from PySide6.QtWidgets import QCheckBox
 
 class ToggleSwitch(QCheckBox):
     """Interruptor accesible con teclado, etiqueta y posición visible."""
+    trailing = False
     def sizeHint(self):
         return QSize(48+self.fontMetrics().horizontalAdvance(self.text()),28)
 
@@ -88,16 +90,18 @@ class ToggleSwitch(QCheckBox):
         y=(self.height()-20)/2
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor('#315FDA' if self.isChecked() else '#8393ac'))
-        painter.drawRoundedRect(QRectF(1,y,36,20),10,10)
+        x = self.width() - 38 if self.trailing else 0
+        painter.drawRoundedRect(QRectF(x+1,y,36,20),10,10)
         painter.setBrush(QColor('white'))
-        painter.drawEllipse(QRectF(19 if self.isChecked() else 3,y+2,16,16))
+        painter.drawEllipse(QRectF(x+(19 if self.isChecked() else 3),y+2,16,16))
         painter.setPen(QColor('#233047'))
-        painter.drawText(self.rect().adjusted(46,0,0,0),Qt.AlignVCenter,self.text())
+        text = self.rect().adjusted(0,0,-46,0) if self.trailing else self.rect().adjusted(46,0,0,0)
+        painter.drawText(text,Qt.AlignVCenter,self.text())
         if self.hasFocus():
             painter.setBrush(Qt.NoBrush);painter.setPen(QPen(QColor('#537BE3'),1,Qt.DotLine));painter.drawRoundedRect(self.rect().adjusted(0,0,-1,-1),4,4)
 
 
-class AmountEdit(QLineEdit):
+class SelectAllEdit(QLineEdit):
     """El primer clic al entrar selecciona el importe; el siguiente permite editarlo."""
     def focusInEvent(self, event):
         super().focusInEvent(event)
@@ -115,6 +119,26 @@ class AmountEdit(QLineEdit):
         if getattr(self, '_select_on_release', False) and event.button() == Qt.LeftButton:
             self.selectAll()
             self._select_on_release = False
+
+
+class AmountEdit(SelectAllEdit):
+    def __init__(self, text='', parent=None):
+        super().__init__(parent)
+        self.setValidator(AmountFormatter(self))
+        self.setText(text)
+
+    def keyPressEvent(self, event):
+        if (event.key() in (Qt.Key_Backspace, Qt.Key_Delete) and not event.modifiers()
+                and not self.hasSelectedText() and not self.isReadOnly()):
+            pos = self.cursorPosition()
+            text = self.text()
+            if ungroup(text) == text:
+                return super().keyPressEvent(event)
+            if event.key() == Qt.Key_Backspace and pos and text[pos-1] == '.':
+                self.setCursorPosition(pos-1)
+            elif event.key() == Qt.Key_Delete and text[pos:pos+1] == '.':
+                self.setCursorPosition(pos+1)
+        super().keyPressEvent(event)
 
 
 def shipping_method_combo():

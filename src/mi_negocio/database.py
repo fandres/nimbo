@@ -8,6 +8,9 @@ from .expenses_schema import migrate_expenses
 from .money_schema import migrate_money
 
 
+SCHEMA_VERSION = 50
+
+
 def backup_database(connection, path):
     target = path.with_name(path.name + '.backup-' + uuid4().hex)
     with closing(sqlite3.connect(target)) as backup:
@@ -81,9 +84,9 @@ def open_database(path: Path):
         connection.execute('PRAGMA foreign_keys=ON')
         connection.create_function('casefold',1,str.casefold,deterministic=True)
         version = connection.execute('PRAGMA user_version').fetchone()[0]
-        if version > 29:
+        if version > SCHEMA_VERSION:
             raise StorageError('Esta base pertenece a una versión más reciente. Actualiza la aplicación.')
-        if version < 29:
+        if version < SCHEMA_VERSION:
             if existing_data:
                 backup_database(connection,path)
             # One outer transaction covers every migration, including old catalog schemas.
@@ -196,6 +199,84 @@ def open_database(path: Path):
                 if connection.execute('PRAGMA user_version').fetchone()[0] == 28:
                     from .quick_entries import migrate_quick_entries
                     migrate_quick_entries(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 29:
+                    from .contacts import migrate_contacts
+                    migrate_contacts(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 30:
+                    from .inventory_outflows import migrate_outflows
+                    migrate_outflows(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 31:
+                    from .customer_returns import migrate_returns
+                    migrate_returns(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 32:
+                    from .customer_return_corrections import migrate_corrections
+                    migrate_corrections(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 33:
+                    connection.execute("CREATE TABLE IF NOT EXISTS inventory_minimums(product_id INTEGER PRIMARY KEY REFERENCES products(id), minimum_quantity INTEGER NOT NULL CHECK(typeof(minimum_quantity)='integer' AND minimum_quantity BETWEEN 0 AND 999999999))")
+                    connection.execute('PRAGMA user_version=34')
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 34:
+                    from .sale_payments import migrate_payments
+                    migrate_payments(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 35:
+                    from .monthly_expenses import migrate_monthly
+                    migrate_monthly(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 36:
+                    if 'due_on' not in {r[1] for r in connection.execute('PRAGMA table_info(sales)')}:
+                        connection.execute('ALTER TABLE sales ADD COLUMN due_on TEXT')
+                    connection.execute('PRAGMA user_version=37')
+                if connection.execute("PRAGMA user_version").fetchone()[0] == 37:
+                    from .quotes import migrate_quotes
+                    migrate_quotes(connection)
+                if connection.execute("PRAGMA user_version").fetchone()[0] == 38:
+                    from .quotes import migrate_quote_design
+                    migrate_quote_design(connection)
+                if connection.execute("PRAGMA user_version").fetchone()[0] == 39:
+                    from .quotes import migrate_quote_paper
+                    migrate_quote_paper(connection)
+                if connection.execute("PRAGMA user_version").fetchone()[0] == 40:
+                    from .document_design import migrate_receipt_design
+                    migrate_receipt_design(connection)
+                if connection.execute("PRAGMA user_version").fetchone()[0] == 41:
+                    from .discounts import migrate_discounts
+                    migrate_discounts(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 42:
+                    from .sale_editing import migrate
+                    migrate(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 43:
+                    from .custom_fields import migrate as migrate_fields
+                    migrate_fields(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 44:
+                    from .sale_trash import migrate as migrate_trash
+                    migrate_trash(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 45:
+                    from .operation_trash import migrate as migrate_operations
+                    migrate_operations(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 46:
+                    if 'internal_note' not in {r[1] for r in connection.execute('PRAGMA table_info(sales)')}:
+                        connection.execute("ALTER TABLE sales ADD COLUMN internal_note TEXT NOT NULL DEFAULT ''")
+                    connection.execute('PRAGMA user_version=47')
+                if connection.execute('PRAGMA user_version').fetchone()[0] == 47:
+                    if 'internal_note' not in {r[1] for r in connection.execute('PRAGMA table_info(purchases)')}:
+                        connection.execute("ALTER TABLE purchases ADD COLUMN internal_note TEXT NOT NULL DEFAULT ''")
+                    connection.execute('''CREATE TABLE IF NOT EXISTS purchase_edit_policy(
+                        id INTEGER PRIMARY KEY CHECK(id=1),
+                        mode TEXT NOT NULL CHECK(mode IN ('end_day','hours24','days')),
+                        days INTEGER NOT NULL CHECK(days BETWEEN 1 AND 365))''')
+                    connection.execute("INSERT OR IGNORE INTO purchase_edit_policy VALUES(1,'end_day',2)")
+                    connection.execute('PRAGMA user_version=48')
+                if connection.execute('PRAGMA user_version').fetchone()[0] in (48, 49):
+                    from .operation_templates import migrate as migrate_templates
+                    migrate_templates(connection)
+        if version >= 46:
+            from .operation_trash import now, purge as purge_operations
+            if connection.execute("SELECT 1 FROM operation_trash WHERE expires_at<=? LIMIT 1", (now(),)).fetchone():
+                with connection:
+                    purge_operations(connection)
+        if version >= 45:
+            from .sale_trash import now, purge
+            if connection.execute("SELECT 1 FROM sale_trash WHERE expires_at<=? LIMIT 1", (now(),)).fetchone():
+                with connection:
+                    purge(connection)
         connection.execute('SELECT id,code FROM products LIMIT 0')
         return connection
     except (OSError, sqlite3.Error, StorageError) as error:

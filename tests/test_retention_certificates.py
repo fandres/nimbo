@@ -120,8 +120,8 @@ def test_migration_rollback_then_restore_certificate_backup(tmp_path,monkeypatch
     cat=CatalogRepository(tmp_path/'db');repo=RetentionCertificatesRepository(cat.connection)
     g=repo.list(date(2026,1,1),date(2026,12,31))[0]
     repo.save(g['year'],g['customer_key'],'received','Documento recibido',expected_revision=0)
-    create_backup(cat.connection,tmp_path/'backup.zip',{})
-    unpack_backup(tmp_path/'backup.zip',tmp_path/'restored')
+    create_backup(cat.connection,tmp_path/'backup.nimbo',{}, password='prueba de respaldo')
+    unpack_backup(tmp_path/'backup.nimbo',tmp_path/'restored', password='prueba de respaldo')
     restored=CatalogRepository(tmp_path/'restored'/'catalog.sqlite3')
     new=RetentionCertificatesRepository(restored.connection)
     assert new.list(date(2026,1,1),date(2026,12,31))[0]['status']=='received'

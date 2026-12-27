@@ -58,6 +58,36 @@ def test_dashboard_fits_desktop_and_preserves_filters(qtbot,tmp_path):
     w.close();cat.close()
 
 
+def test_populated_summary_fits_without_scrolling_after_resize(qtbot, tmp_path):
+    from PySide6.QtWidgets import QApplication
+    from mi_negocio.demo import seed
+
+    db = tmp_path / 'demo'
+    seed(db)
+    cat = CatalogRepository(db)
+    window = MainWindow(cat)
+    qtbot.addWidget(window)
+    window.show()
+    window.navigate('sales')
+    page = window.sales_page
+    page.month.setCurrentIndex(0)
+    dashboard = page.dashboard
+    qtbot.waitExposed(window)
+    for width, height in [(1440, 900), (1280, 800), (1320, 720), (1440, 960)]:
+        window.resize(width, height)
+        QApplication.processEvents()
+        QApplication.processEvents()
+        assert dashboard.verticalScrollBar().maximum() == 0, (width, height)
+        viewport = dashboard.viewport().rect()
+        for frame in (dashboard.trend_frame, dashboard.rank_frame, dashboard.recent_frame,
+                      dashboard.collection_frame, dashboard.cost_frame):
+            assert frame.isVisible() and viewport.contains(frame.geometry())
+        assert all(dashboard.recent_rows.itemAt(i).widget().isVisible() for i in range(2))
+        assert all(label.isVisible() for label, _, _ in dashboard.rank_rows)
+    window.close()
+    cat.close()
+
+
 def test_dashboard_repository_failure_clears_values(qtbot,tmp_path,monkeypatch):
     from mi_negocio.storage import StorageError
     cat=CatalogRepository(tmp_path/'db');w=MainWindow(cat);qtbot.addWidget(w);w.show();page=w.sales_page
@@ -88,3 +118,109 @@ def test_summary_shortcuts_keep_period_and_filter_pending(qtbot,tmp_path):
     qtbot.keyClick(page.dashboard.kpi_cards[0],Qt.Key_Space)
     assert page.tabs.currentIndex()==1
     w.close();cat.close()
+
+
+def test_sales_indicators_show_their_contents_at_both_widths(qtbot, tmp_path):
+    from PySide6.QtWidgets import QApplication, QLabel
+    from mi_negocio.ui.style import format_cop
+
+    cat = CatalogRepository(tmp_path / 'db')
+    window = MainWindow(cat)
+    qtbot.addWidget(window)
+    window.show()
+    window.navigate('sales')
+    page = window.sales_page
+    dashboard = page.dashboard
+    product = cat.create(validate_product(ProductInput('P01', 'Producto', 'product', '3400000')))
+    method = page.settings.list_methods()[0]
+    sale = page.sales.create(
+        SaleDraft(date.today(), 'F1', (SaleLineInput(product.id, 1, 340000000),),
+                  method.id, 1, customer_name='Cliente'),
+        request_id='venta', expected_method=method,
+    )
+    page.sales.add_payment(sale['id'], 200000000, date.today(), 1, request_id='abono')
+    page.refresh_sales()
+    assert dashboard.values['total'].text() == format_cop(340000000)
+    assert dashboard.values['count'].text() == '1'
+    assert dashboard.values['average'].text() == format_cop(340000000)
+    assert dashboard.values['pending'].text() == format_cop(140000000)
+
+    # Check actual label geometry, since even a collapsed button receives clicks.
+    for width, columns in [(1250, 4), (720, 2), (1100, 4)]:
+        dashboard.setFixedWidth(width)
+        QApplication.processEvents()
+        qtbot.waitUntil(lambda: dashboard._compact == (columns == 2))
+        for frame in dashboard.kpi_cards:
+            for label in frame.findChildren(QLabel):
+                assert label.isVisible() and label.text()
+                assert frame.contentsRect().contains(label.geometry())
+                assert label.height() >= label.fontMetrics().height()
+    window.close()
+    cat.close()
+
+
+def test_recent_sales_show_filtered_rows_and_select_movement(qtbot, tmp_path):
+    cat = CatalogRepository(tmp_path / 'db')
+    window = MainWindow(cat)
+    qtbot.addWidget(window)
+    window.resize(1400, 980)
+    window.show()
+    window.navigate('sales')
+    page = window.sales_page
+    dashboard = page.dashboard
+    product = cat.create(validate_product(ProductInput('P01', 'Cuaderno', 'product', '10000')))
+    method = page.settings.list_methods()[0]
+    for number in range(1, 6):
+        customer = 'Papelería' if number < 5 else 'Otro cliente'
+        sale = page.sales.create(
+            SaleDraft(date.today(), f'F{number}', (SaleLineInput(product.id, 1, 1000000),),
+                      method.id, 1, customer_name=customer),
+            request_id=str(number), expected_method=method,
+        )
+        if number == 3:
+            page.sales.add_payment(sale['id'], 400000, date.today(), 1, request_id='abono')
+        if number == 5:
+            page.sales.cancel(sale['id'], 'Duplicada')
+    page.refresh_sales()
+    page.search.setText('Papelería')
+    qtbot.waitExposed(window)
+    qtbot.waitUntil(lambda: dashboard.recent_rows.count() == 3)
+    buttons = [dashboard.recent_rows.itemAt(i).widget() for i in range(3)]
+    for number, button in zip((4, 3, 2), buttons):
+        assert f'F{number}' in button.accessibleName()
+        assert 'Papelería' in button.accessibleName()
+        assert '$ 10.000,00' in button.accessibleName()
+    assert 'Recibido parcialmente' in buttons[1].accessibleName()
+    assert all(button.isVisible() for button in buttons)
+    window.resize(1320, 720)
+    qtbot.waitUntil(lambda: not buttons[2].isVisible())
+    assert buttons[0].isVisible() and buttons[1].isVisible()
+    window.resize(1400, 980)
+    qtbot.waitUntil(buttons[2].isVisible)
+    qtbot.mouseClick(buttons[1], Qt.LeftButton)
+    assert page.tabs.currentIndex() == 1 and page.search.text() == 'Papelería'
+    assert page.table.currentRow() == 1 and page.table.item(1, 2).text() == 'F3'
+    assert page.table.selectionModel().isRowSelected(1)
+    assert page.detail_button.isEnabled() and page.dialog is None
+    page.tabs.setCurrentIndex(0)
+    page.search.setText('F3')
+    assert dashboard.recent_rows.count() == 1
+    qtbot.keyClick(dashboard.recent_rows.itemAt(0).widget(), Qt.Key_Space)
+    assert page.tabs.currentIndex() == 1 and page.table.currentRow() == 0
+    page.tabs.setCurrentIndex(0)
+    qtbot.mouseClick(dashboard.all_recent, Qt.LeftButton)
+    assert page.tabs.currentIndex() == 1 and page.search.text() == 'F3'
+    page.tabs.setCurrentIndex(0)
+    page.search.setText('Sin coincidencias')
+    assert dashboard.recent_rows.count() == 0 and not dashboard.recent_frame.isVisible()
+    page.search.clear()
+    page.validity.setCurrentIndex(page.validity.findData(True))
+    assert 'Anulada' in dashboard.recent_rows.itemAt(0).widget().accessibleName()
+    qtbot.mouseClick(dashboard.all_recent, Qt.LeftButton)
+    assert page.tabs.currentIndex() == 1 and page.validity.currentData() is True
+    page.tabs.setCurrentIndex(0)
+    page.min_total.setText('2')
+    page.max_total.setText('1')
+    assert dashboard.recent_rows.count() == 0 and not dashboard.recent_frame.isVisible()
+    window.close()
+    cat.close()

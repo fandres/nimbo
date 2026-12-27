@@ -2,8 +2,11 @@
 from datetime import date,datetime
 from PySide6.QtCore import QSettings
 from .backup_archive import BackupError,portable_preferences
+from .monthly_goals import GOAL_KEYS
 
 DEFAULTS = {
+    **dict.fromkeys(GOAL_KEYS.values(), '0'),
+    'business/name':'Mi negocio',
     'purchases/show_current_month_total':False,
     'sales/require_customer_identification':False,
     'sales/vat_enabled_default':False,
@@ -17,7 +20,7 @@ class BackupPreferences:
         self.settings=settings if settings is not None else QSettings('Nimbo','Nimbo')
 
     def export(self):
-        return {key:self.settings.value(key,default,type=bool) for key,default in DEFAULTS.items()}
+        return {key:self.settings.value(key,default,type=type(default)) for key,default in DEFAULTS.items()}
 
     def apply(self,values):
         portable_preferences(values)
@@ -46,7 +49,8 @@ class BackupPreferences:
         self.settings.setValue('backup/error',str(message));self.sync()
 
     def status(self):
-        last=self.settings.value('backup/last_success','Sin respaldos completos registrados',type=str)
+        last=self.settings.value('backup/last_success','',type=str)
         path=self.settings.value('backup/last_path','',type=str)
         error=self.settings.value('backup/error','',type=str)
-        return 'Último respaldo correcto: '+last+('\n'+path if path else '')+('\nÚltimo error: '+error if error else '')
+        summary = 'Último respaldo correcto: '+last if last else 'Sin respaldos completos registrados'
+        return summary+('\n'+path if path else '')+('\nÚltimo error: '+error if error else '')

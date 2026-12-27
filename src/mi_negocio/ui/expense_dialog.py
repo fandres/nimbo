@@ -1,4 +1,5 @@
 """Registro horizontal de gasto, pago y datos opcionales."""
+from .operation_trash import delete_button
 from .attachments_dialog import attachment_button
 from datetime import date
 from uuid import uuid4
@@ -27,6 +28,7 @@ def history_dialog(title,text,parent):
 
 
 class ExpenseDialog(QDialog):
+    deleted=Signal(int)
     saved=Signal()
     def __init__(self,repository,settings,parent=None,expense_id=None,mark_paid=False):
         super().__init__(parent);self.repository=repository;self.settings=settings;self.expense_id=expense_id;self.request_id=uuid4().hex
@@ -71,7 +73,9 @@ class ExpenseDialog(QDialog):
         close=QPushButton('Cancelar');close.clicked.connect(self.reject);right.addWidget(close)
         if expense_id:
             history=QPushButton('Ver historial');history.clicked.connect(self.show_history);right.addWidget(history)
-            self.cancel_button=QPushButton('Anular gasto');self.cancel_button.setObjectName('removeAction');self.cancel_button.clicked.connect(self.cancel_expense);right.addWidget(self.cancel_button)
+            self.cancel_button=QPushButton('Anular gasto');self.cancel_button.setObjectName('cancelOperation');self.cancel_button.clicked.connect(self.cancel_expense);right.addWidget(self.cancel_button)
+            self.delete_button = delete_button(self, repository, lambda: self.original)
+            right.addWidget(self.delete_button)
         right.addWidget(note('No dupliques: las comisiones y envíos de ventas aparecen automáticamente. La mercancía se registra en Compras. Las cuotas se registran en Préstamos, separando capital e intereses.'))
         self.error=note('','error');right.addWidget(self.error);right.addStretch()
         self.concept.concept_selected.connect(self._select_concept_category)
@@ -91,6 +95,17 @@ class ExpenseDialog(QDialog):
         self.amount.textChanged.connect(self._amount_changed);self.save_button.clicked.connect(self.persist)
         for button in self.findChildren(QPushButton):button.setAutoDefault(False)
         self._payment_changed();self._amount_changed();self.concept.setFocus()
+
+    def apply_template(self, data):
+        self.concept.setText(data['concept'])
+        self.category.setCurrentIndex(max(0, self.category.findData(data['category_id'])))
+        self.amount.setText(cents_text(data['amount_cents']))
+        (self.paid if data['paid'] else self.pending).setChecked(True)
+        self.account.setCurrentIndex(max(0, self.account.findData(data['account_id'])))
+        if not self.category.currentData() or (data['account_id'] and not self.account.currentData()):
+            self.error.setText('Revisa la categoría y la cuenta. Una opción de la plantilla ya no está disponible.')
+        self.amount.setFocus()
+        self.amount.selectAll()
 
     def _select_concept_category(self,key):
         # Refresh names and availability after editing categories in another dialog.

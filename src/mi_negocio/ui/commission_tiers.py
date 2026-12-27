@@ -4,7 +4,7 @@ from PySide6.QtWidgets import QDialog,QVBoxLayout,QHBoxLayout,QPushButton,QTable
 from ..commissions import CommissionTier,validate_tiers
 from ..catalog import ValidationError
 from ..sales import money
-from .sales_widgets import note,amount,cents_text,error_text
+from .sales_widgets import SelectAllEdit,note,amount,cents_text,error_text
 from .form_validation import check,amount_issue,rate_issue
 
 
@@ -24,7 +24,7 @@ class CommissionTiersDialog(QDialog):
     def add_row(self,tier=None):
         row=self.table.rowCount();self.table.insertRow(row)
         for col,value in enumerate((cents_text(tier.from_cents) if tier else '0',str(tier.rate_percent) if tier else '0',cents_text(tier.fixed_cents) if tier else '0')):
-            editor=amount();editor.setText(value);self.table.setCellWidget(row,col,editor)
+            editor=SelectAllEdit() if col==1 else amount();editor.setText(value);self.table.setCellWidget(row,col,editor)
         button=QPushButton('Quitar');button.clicked.connect(lambda:self.remove_row(button));self.table.setCellWidget(row,3,button)
 
     def remove_row(self,button):

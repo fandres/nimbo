@@ -22,3 +22,9 @@ En **Configuración → Ingreso rápido**, la opción de mostrar importes provis
 Al activar la opción, los informes de Ventas y Gastos incorporan un apartado separado de pendientes provisionales, sujeto a los filtros. Una venta requiere cantidad, precio e interpretación del IVA para estimar su importe. Los valores no calculables se muestran como `—`. Las filas sin fecha válida no se atribuyen al período ni se suman. El PDF contiene el mismo apartado que la vista previa.
 
 Los pendientes y esta configuración se guardan en la base de datos y se incluyen en las copias de seguridad. La actualización al esquema 29 no modifica ventas, gastos ni existencias anteriores.
+
+Correcciones posteriores a beta 2: el editor de opciones usa el espacio de la
+celda para mostrar Sí/No completo. Los gastos incompletos se conservan en rojo;
+al guardar, el foco va al primer campo que requiere atención y su ayuda indica
+el problema. Se distingue entre fecha de pago ausente, formato inválido, fecha
+futura o anterior al gasto. Comprobante y nota siguen siendo opcionales.

@@ -1,13 +1,13 @@
-PRUEBA DE NIMBO ALPHA EN WINDOWS 11 (Intel/AMD 64 bits)
+PRUEBA DE NIMBO 1.0.0 EN WINDOWS 11 (Intel/AMD 64 bits)
 
-1. Copia Nimbo-0.4.0-alpha.1-windows-x86_64.zip al equipo.
+1. Copia Nimbo-1.0.0-windows-x86_64.zip al equipo.
 2. Clic derecho > Extraer todo. Abre la carpeta extraída Nimbo.
 3. Abre Nimbo.exe. No lo ejecutes directamente dentro del ZIP.
 4. Conserva la carpeta _internal al lado del EXE. No necesitas instalar Python
    ni Qt. Puedes crear un acceso directo al EXE en el escritorio.
 5. Usa datos ficticios durante la evaluación.
 
-Esta alpha no está firmada digitalmente. Si Windows muestra una advertencia,
+Esta versión no está firmada digitalmente. Si Windows muestra una advertencia,
 comprueba que el archivo es el compartido por el desarrollador. No desactives
 el antivirus. Si lo bloquea, envía el texto de la advertencia para revisarlo.
 

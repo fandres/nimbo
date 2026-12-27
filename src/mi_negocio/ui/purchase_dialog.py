@@ -1,7 +1,11 @@
+from .selection import selected_row
 """Formulario de compra: cabecera, mercancía, cargos y resumen agrupado."""
+from .operation_trash import blocked, delete_button
 from .attachments_dialog import attachment_button
 from .completion import enable_unique_tab
-from datetime import date
+from datetime import date, timedelta
+from .internal_note import PurchaseNoteDialog, show_note_status
+from ..purchases_repository import edit_deadline, remaining_edit_time
 from dataclasses import replace
 import json
 from ..purchase_concepts import PurchaseConceptsRepository
@@ -9,13 +13,13 @@ from ..purchase_cost_rules import PurchaseCostRules
 from ..purchases import categories_for, check_duplicate_vat, is_vat_cost, cost_states_complete
 from decimal import Decimal
 from uuid import uuid4
-from PySide6.QtCore import Qt, Signal, QDate, QSignalBlocker
+from PySide6.QtCore import Qt, Signal, QDate, QSignalBlocker, QTimer
 from PySide6.QtWidgets import (QDialog, QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLineEdit, QComboBox, QPushButton, QScrollArea, QCompleter, QTableWidgetItem,
     QMessageBox, QInputDialog, QTextEdit)
 from .form_validation import required_reason, check, required, rate_issue
 from .preferences import DisplayPreferences
-from .sales_widgets import ToggleSwitch, AmountEdit
+from .sales_widgets import ToggleSwitch, SelectAllEdit
 from ..purchases import apply_invoice_vat, line_base_cop
 from ..purchases import (PurchaseDraft, PurchaseLineInput, PurchaseCostInput,
                         calculate_purchase_totals, convert_to_cop, preview_purchase_totals, line_original_total)
@@ -39,10 +43,12 @@ def section(title):
 
 
 class PurchaseDialog(QDialog):
+    deleted=Signal(int)
     saved=Signal(int)
 
-    def __init__(self,catalog,purchases,parent=None,purchase_id=None):
+    def __init__(self,catalog,purchases,parent=None,purchase_id=None,preferences=None):
         super().__init__(parent)
+        self.preferences = preferences or DisplayPreferences()
         self.catalog=catalog; self.purchases=purchases; self.purchase_id=purchase_id
         self.cost_definitions=PurchaseConceptsRepository(catalog.connection).definitions()
         if purchase_id:
@@ -55,18 +61,43 @@ class PurchaseDialog(QDialog):
         self.setMinimumSize(720,520)
         available=self.screen().availableGeometry(); self.resize(min(1440,available.width()-24),min(900,available.height()-48))
         root=QVBoxLayout(self); root.setContentsMargins(16,12,16,12); root.setSpacing(6)
-        root.addWidget(note('Compra #'+str(purchase_id) if purchase_id else 'Nueva compra','heading'))
+        title_row = QHBoxLayout()
+        title_row.addWidget(note('Compra #'+str(purchase_id) if purchase_id else 'Nueva compra','heading'), 1)
+        self.internal_note = ''
+        self.note_button = QPushButton()
+        self.note_button.setObjectName('secondaryAction')
+        self.note_button.setAutoDefault(False)
+        self.note_button.clicked.connect(self.edit_note)
+        show_note_status(self.note_button, '')
+        title_row.addWidget(self.note_button)
+        root.addLayout(title_row)
+        self.products_open = True
+        self.received = False
+        self.edit_hint = note('')
+        self.edit_hint.hide()
+        root.addWidget(self.edit_hint)
+        self.edit_timer = QTimer(self)
+        self.edit_timer.setSingleShot(True)
+        self.edit_timer.timeout.connect(self.update_edit_access)
         self.scroll=QScrollArea(); self.scroll.setWidgetResizable(True); self.scroll.setFrameShape(QFrame.NoFrame)
         self.body=QWidget(); self.body.setObjectName('saleBody'); body=QVBoxLayout(self.body); body.setContentsMargins(0,0,0,0)
         self.scroll.setWidget(self.body); root.addWidget(self.scroll,1)
         self.header,header=section('1 · Proveedor y fecha')
         fields=QGridLayout(); self.supplier=QLineEdit(); self.supplier.setPlaceholderText('Proveedor · obligatorio')
         self.supplier_alias=QLineEdit();self.supplier_alias.setMaxLength(100);self.supplier_alias.setPlaceholderText('Ej. AlgoLaser · opcional')
-        suppliers=self.purchases.supplier_suggestions()
-        known={value.casefold() for name,alias in suppliers for value in (name,alias) if value}
-        suppliers.extend((name,'') for name in self.catalog.list_options('brand') if name.casefold() not in known)
-        self.supplier_suggestions={((alias+' · '+name) if alias else name):(name,alias)
-                                   for name,alias in sorted(suppliers,key=lambda pair:(pair[1] or pair[0]).casefold())}
+        from ..contacts import ContactsRepository
+        contacts=ContactsRepository(self.purchases.connection).list('supplier')
+        self.supplier_suggestions={};self.supplier_contact_ids={};self.selected_contact_id=None
+        for contact in contacts:
+            name,alias=contact['name'],contact['alias']
+            label=(alias+' · '+name) if alias else name
+            if label in self.supplier_suggestions:label+=f" · #{contact['id']}"
+            self.supplier_suggestions[label]=(name,alias)
+            self.supplier_contact_ids[label]=contact['id']
+        known={value.casefold() for name,alias in self.supplier_suggestions.values() for value in (name,alias) if value}
+        for name in self.catalog.list_options('brand'):
+            if name.casefold() not in known:self.supplier_suggestions[name]=(name,'')
+        self.supplier.textEdited.connect(lambda:self.clear_contact_selection())
         self.supplier.setPlaceholderText('Escribe para buscar un proveedor o agregar uno nuevo')
         for field in (self.supplier,self.supplier_alias):
             completer=QCompleter(list(self.supplier_suggestions),field)
@@ -104,7 +135,7 @@ class PurchaseDialog(QDialog):
         self.invoice_vat_enabled.setAccessibleName('Separar IVA del total')
         iva_row.addWidget(self.invoice_vat_enabled)
         iva_row.addWidget(note('Separar IVA del total'))
-        self.invoice_vat_rate=AmountEdit(str(DisplayPreferences().purchase_vat_rate()))
+        self.invoice_vat_rate=SelectAllEdit(str(self.preferences.purchase_vat_rate()))
         self.invoice_vat_rate.setMaximumWidth(76)
         self.invoice_vat_rate.setStyleSheet('padding: 3px 8px;')
         self.invoice_vat_rate.setAccessibleName('Tarifa de IVA del total')
@@ -140,18 +171,27 @@ class PurchaseDialog(QDialog):
             self.summary_frames.append(frame); self.summary_labels.append(amount)
         root.addLayout(self.summary_grid)
         self.error=note('','error'); root.addWidget(self.error)
-        footer=QHBoxLayout(); self.cancel_purchase=QPushButton('Anular compra'); self.cancel_purchase.setObjectName('removeAction')
+        footer=QHBoxLayout(); self.cancel_purchase=QPushButton('Anular compra'); self.cancel_purchase.setObjectName('cancelOperation')
         self.history_button=QPushButton('Historial'); self.reload_button=QPushButton('Recargar')
-        for b in (self.cancel_purchase,self.history_button,self.reload_button): b.setVisible(purchase_id is not None); footer.addWidget(b)
+        self.cancel_purchase.setVisible(purchase_id is not None)
+        footer.addWidget(self.cancel_purchase)
+        for button in (self.history_button, self.reload_button):
+            button.setVisible(purchase_id is not None)
+            title_row.addWidget(button)
         self.reverse_receipt_button=QPushButton('Deshacer recepción');self.reverse_receipt_button.setObjectName('removeAction');self.reverse_receipt_button.hide()
         self.reverse_receipt_button.clicked.connect(self.reverse_receipt);footer.addWidget(self.reverse_receipt_button)
-        if purchase_id is not None:footer.addWidget(attachment_button(purchases.connection,'purchase',purchase_id,self))
+        if purchase_id is not None:
+            self.delete_button = delete_button(self, purchases, lambda: self.record)
+            footer.addWidget(self.delete_button)
+            title_row.addWidget(attachment_button(purchases.connection,'purchase',purchase_id,self))
         footer.addStretch(); close=QPushButton('Cancelar' if purchase_id is None else 'Cerrar')
         self.save_button=QPushButton('Guardar compra'); self.save_button.setObjectName('primary'); self.save_button.setDefault(True)
         footer.addWidget(close); footer.addWidget(self.save_button); root.addLayout(footer)
         close.clicked.connect(self.reject); self.save_button.clicked.connect(self.save)
         self.add_line.clicked.connect(lambda:self.open_line_editor()); self.edit_line.clicked.connect(self.edit_selected)
         self.remove_line.clicked.connect(self.remove_selected); self.lines_table.cellDoubleClicked.connect(self.edit_selected)
+        self.lines_table.itemSelectionChanged.connect(self.update_line_actions)
+        self.update_line_actions()
         self.cost_editor.changed.connect(self.refresh_summary); self.progress_editor.changed.connect(self.refresh_summary)
         self.purchased_on.dateChanged.connect(self.refresh_summary); self.supplier.textChanged.connect(self.refresh_summary)
         self.cancel_purchase.clicked.connect(self.cancel_record); self.history_button.clicked.connect(self.show_history); self.reload_button.clicked.connect(self.reload)
@@ -181,7 +221,11 @@ class PurchaseDialog(QDialog):
                 panel.layout().setContentsMargins(12,padding,12,padding)
         if hasattr(self,'summary_grid'): self._arrange(self.width()<1050)
 
+    def clear_contact_selection(self):
+        self.selected_contact_id=None
+
     def select_supplier(self,text):
+        self.selected_contact_id=self.supplier_contact_ids.get(text)
         if text in self.supplier_suggestions:
             name,alias=self.supplier_suggestions[text]
             self.supplier.setText(name);self.supplier_alias.setText(alias)
@@ -297,14 +341,23 @@ class PurchaseDialog(QDialog):
                     format_cop(line_base_cop(line))]
             for j,text in enumerate(values):
                 item=QTableWidgetItem(text); item.setToolTip(text); self.lines_table.setItem(i,j,item)
+        self.update_line_actions()
+
+    def update_line_actions(self):
+        index = selected_row(self.lines_table)
+        selected = self.products_open and 0 <= index < len(self.lines)
+        self.edit_line.setEnabled(selected)
+        self.remove_line.setEnabled(selected and not self.received)
 
     def open_line_editor(self,index=None):
+        if not self.products_open or (self.received and index is None):
+            return
         if self.line_dialog and self.line_dialog.isVisible(): self.line_dialog.raise_(); return self.line_dialog
         try:
             products=self.catalog.list_products(kind='product',active=True)
             self.product_names.update({p.id:p.code+' · '+p.name for p in products})
             line=self.lines[index] if index is not None else None
-            self.line_dialog=PurchaseLineDialog(products,line,self.names.get(line.line_id,'Producto histórico') if line else '',self)
+            self.line_dialog=PurchaseLineDialog(products,line,self.names.get(line.line_id,'Producto histórico') if line else '',self,self.preferences)
             dialog=self.line_dialog
             def validate_line(candidate):
                 lines=list(self.lines)
@@ -322,7 +375,8 @@ class PurchaseDialog(QDialog):
                     dialog.vat.enabled.setChecked(False)
                     dialog.vat.enabled.setEnabled(False)
                     dialog.vat.setToolTip('Quita primero el cargo de IVA de la factura para usar IVA por producto.')
-            if getattr(self,'record',{}).get('receipt'):dialog.quantity.setEnabled(False)
+            if self.received:
+                dialog.quantity.setEnabled(False)
             def applied():
                 if index is None: self.lines.append(dialog.result_line)
                 else: self.lines[index]=dialog.result_line
@@ -342,12 +396,14 @@ class PurchaseDialog(QDialog):
         dialog.accepted.connect(applied);dialog.show()
 
     def edit_selected(self,*args):
-        index=self.lines_table.currentRow()
+        index=selected_row(self.lines_table)
         if 0<=index<len(self.lines): self.open_line_editor(index)
 
     def remove_selected(self):
-        index=self.lines_table.currentRow()
-        if 0<=index<len(self.lines): self.lines.pop(index); self.refresh_lines()
+        index=selected_row(self.lines_table)
+        if self.products_open and 0 <= index < len(self.lines) and not self.received:
+            self.lines.pop(index)
+            self.refresh_lines()
 
     def _set_concepts(self,definitions,states,complete):
         old=self.progress_editor
@@ -393,8 +449,49 @@ class PurchaseDialog(QDialog):
         self.sync_applicable_costs(explicit=True)
         self.refresh_summary()
 
+    def edit_note(self):
+        dialog = PurchaseNoteDialog(self, purchases=self.purchases,
+                                    purchase=getattr(self, 'record', None), draft=self.internal_note)
+        if dialog.exec():
+            self.internal_note = dialog.text
+            show_note_status(self.note_button, self.internal_note)
+            if self.purchase_id:
+                self.record = dialog.purchase
+                self.revision = self.record['revision']
+                self.saved.emit(self.purchase_id)
+
+    def update_edit_access(self):
+        remaining = remaining_edit_time(self.record, self.policy)
+        cancelled = bool(self.record['cancelled_at'])
+        self.products_open = not cancelled and remaining > timedelta(0)
+        self.edit_timer.stop()
+        self.edit_hint.setVisible(not cancelled)
+        if self.products_open:
+            deadline = edit_deadline(self.record, self.policy).astimezone()
+            until = deadline - timedelta(seconds=1) if self.policy['mode'] != 'hours24' else deadline
+            hint = f'Puedes agregar productos hasta el {until:%d/%m/%Y a las %H:%M}.'
+            if self.received:
+                hint = 'Pedido recibido · Ya no puedes agregar ni quitar productos o cambiar las cantidades.'
+            self.edit_hint.setStyleSheet('')
+            self.edit_hint.setText(hint)
+            self.edit_timer.start(min(86400000, int(remaining.total_seconds()*1000) + 50))
+        else:
+            self.edit_hint.setStyleSheet('color: #925400')
+            self.edit_hint.setText('Plazo de edición cerrado · Configuración → Compras → Permisos. '
+                                   'Puedes completar costos, guía y notas.')
+        for widget in (self.products_panel, self.supplier, self.supplier_alias,
+                       self.purchased_on, self.reference):
+            widget.setEnabled(self.products_open)
+        self.add_line.setEnabled(self.products_open and not self.received)
+        self.save_button.setText('Guardar compra' if self.products_open else 'Guardar costos y guía')
+        self.update_line_actions()
+
     def load(self):
         row=self.purchases.get(self.purchase_id); self.revision=row['revision']; self.record=row
+        self.policy = self.purchases.edit_policy()
+        self.internal_note = row['internal_note']
+        show_note_status(self.note_button, self.internal_note, not row['cancelled_at'])
+        self.received = bool(row['receipt'])
         if self.cost_definitions!=row['cost_definitions']:
             self._set_concepts(row['cost_definitions'],row.get('cost_states'),bool(row['costs_complete']))
         with QSignalBlocker(self.invoice_vat_enabled), QSignalBlocker(self.invoice_vat_rate):
@@ -421,9 +518,12 @@ class PurchaseDialog(QDialog):
         for widget in (self.header,self.products_panel,self.costs_panel,self.costs_state): widget.setEnabled(not cancelled)
         self.save_button.setVisible(not cancelled); self.cancel_purchase.setVisible(not cancelled)
         received=bool(row['receipt'])
-        self.add_line.setEnabled(not received);self.remove_line.setEnabled(not received)
+        self.update_edit_access()
         self.reverse_receipt_button.setVisible(received and not cancelled)
         self.cancel_purchase.setEnabled(not received)
+        reason = blocked(self.purchases, row)
+        self.delete_button.setEnabled(not reason)
+        self.delete_button.setToolTip(reason or 'Enviar a la papelera')
         if received:self.status_hint.setText(self.status_hint.text()+' · Recibido: '+row['receipt']['received_on'])
         if cancelled: self.status_hint.setText('Anulada · '+row['cancellation_reason'])
 
@@ -435,8 +535,8 @@ class PurchaseDialog(QDialog):
         self.save_button.setEnabled(False)
         try:
             draft=self.draft()
-            row=(self.purchases.update(self.purchase_id,draft,expected_revision=self.revision) if self.purchase_id else
-                 self.purchases.create(draft,request_id=self.request_id))
+            row=(self.purchases.update(self.purchase_id,draft,expected_revision=self.revision,contact_id=self.selected_contact_id) if self.purchase_id else
+                 self.purchases.create(draft,request_id=self.request_id,contact_id=self.selected_contact_id,internal_note=self.internal_note))
             self.saved.emit(row['id']); self.accept()
         except (ValidationError,StorageError) as error: self.error.setText(error_text(error))
         finally: self.save_button.setEnabled(True)
@@ -449,7 +549,7 @@ class PurchaseDialog(QDialog):
     def reverse_receipt(self):
         reason,ok=required_reason(self,'Deshacer recepción','Motivo obligatorio · se retirarán estas entradas y se conservará el historial:')
         if not ok:return
-        if QMessageBox.question(self,'Confirmar','¿Deshacer la recepción? Los cambios del formulario sin guardar se descartarán.',QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
+        if QMessageBox.question(self,'Confirmar',f"¿Deshacer la recepción #{self.record['receipt']['id']} del {self.record['receipt']['received_on']}? Se descartarán los cambios sin guardar.",QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
         try:
             PurchaseReceiptsRepository(self.purchases.connection).reverse(self.record['receipt']['id'],reason,expected_revision=self.revision)
             self.saved.emit(self.purchase_id);self.load()
@@ -488,6 +588,8 @@ class PurchaseDialog(QDialog):
                 for key,value in json.loads(item.get('extra_allocations_json') or '{}').items():
                     lines.append('  '+historic.get(key,key)+': '+format_cop(value))
             historic={k:v['name'] for k,v in snapshot.get('cost_definitions',self.cost_definitions).items()}
+            if snapshot.get('internal_note'):
+                lines.append('Nota interna: ' + snapshot['internal_note'])
             states=snapshot.get('cost_states')
             labels={'unselected':'Sin seleccionar','pending':'Pendiente','recorded':'Registrado','not_applicable':'No aplica'}
             lines.append('Conceptos: '+(', '.join(historic.get(key,key)+': '+labels[value] for key,value in states.items()) if states else 'Seguimiento no registrado'))

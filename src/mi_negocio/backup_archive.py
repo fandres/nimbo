@@ -11,28 +11,36 @@ import sqlite3
 import stat
 from tempfile import TemporaryDirectory
 import zipfile
+import zlib
 
+from .backup_crypto import BackupError, encrypt, authenticated_archive, validate_password
 from .version import VERSION
 from .storage import StorageError
+from .database import SCHEMA_VERSION
+from .monthly_goals import GOAL_KEYS, valid_goal
 
-SCHEMA_VERSION = 29
 MAX_FILE = 2 * 1024**3
 MAX_TOTAL = 8 * 1024**3
 MAX_ENTRIES = 100000
 MAX_MANIFEST = 16 * 1024**2
 PORTABLE_KEYS = (
+    *GOAL_KEYS.values(),
+    'business/name',
     'purchases/show_current_month_total', 'sales/require_customer_identification',
     'sales/vat_enabled_default', 'purchases/vat_enabled_default',
     'sales/require_retention_documents',
 )
 
 
-class BackupError(Exception):
-    pass
-
-
 def portable_preferences(values):
-    if not isinstance(values, dict) or any(key not in PORTABLE_KEYS or type(value) is not bool for key, value in values.items()):
+    def valid(key, value):
+        if key in GOAL_KEYS.values():
+            return valid_goal(value)
+        if key == 'business/name':
+            return isinstance(value, str) and value.strip() and len(value) <= 120
+        return key in PORTABLE_KEYS and type(value) is bool
+
+    if not isinstance(values, dict) or not all(valid(k, v) for k, v in values.items()):
         raise BackupError('Las preferencias del respaldo no son válidas.')
     return values
 
@@ -86,9 +94,45 @@ def check_database(path):
             raise BackupError('La base contiene objetos no admitidos por Nimbo.')
         if version>=28:
             tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            early_templates = (version == 49 and 'template_preferences' not in tables
+                               and 'photo' not in {r[1] for r in db.execute('PRAGMA table_info(operation_templates)')})
             for table,columns in expected_schema().items():
+                if version < 50 and table == 'product_photos':continue
+                if early_templates and table == 'template_preferences':continue
+                if early_templates and table == 'operation_templates':
+                    columns = {k: v for k, v in columns.items() if k != 'photo'}
+                if version < 49 and table in ('operation_templates','template_preferences'):continue
+                if version < 48 and table == 'purchase_edit_policy':continue
+                if version < 48 and table == 'purchases':
+                    columns = {k: v for k, v in columns.items() if k != 'internal_note'}
+                if version < 47 and table == 'sales':
+                    columns = {k: v for k, v in columns.items() if k != 'internal_note'}
+                if version < 46 and table in ('operation_trash', 'operation_trash_policy', 'trash_reserved_ids', 'trash_receipt_dates'):continue
+                if version < 45 and table in ("sale_trash", "sale_trash_policy"):continue
+                if version < 44 and table in ('custom_fields','sale_field_values','hidden_columns'):continue
+                if version < 43 and table == 'sale_edit_policy':continue
+                if version < 43 and table == 'sales':
+                    columns = {k: v for k, v in columns.items() if k not in ('registered_at', 'products_closed_at')}
+                if version < 42 and table in ('sales', 'quotes'):
+                    columns = {k: v for k, v in columns.items() if k not in ('discount_bps', 'discount_cents')}
+                if version < 41 and table == 'receipt_design':continue
+                if version < 39 and table in ('quote_design', 'quote_details'):continue
+                if version < 40 and table == 'quote_design':
+                    columns = {k: v for k, v in columns.items()
+                               if k not in ('paper_size', 'header_image', 'footer_image')}
+                if version < 38 and table in ('quotes', 'quote_lines'):continue
+                if version < 37 and table == 'sales':
+                    columns = {k: v for k, v in columns.items() if k != 'due_on'}
+                if version<36 and table.startswith('monthly_expense_'):continue
+                if version<34 and table=='inventory_minimums':continue
                 # Schema 29 only adds these independent draft tables.
                 if version==28 and table in ('quick_entries','quick_entry_settings'):continue
+                if version<30 and table in ('contacts','contact_sales','contact_purchases'):continue
+                if version<31 and table=='inventory_outflows':continue
+                if version<35 and table in ('sale_payments','sale_payment_terms'):continue
+                if version<32 and table in ('return_policy','sale_return_policies','sale_collection_amounts','customer_returns','customer_return_lines'):continue
+                if version<35 and table=='customer_returns':columns={k:v for k,v in columns.items() if k!='recovery_debt_cents'}
+                if version<33 and table=='customer_returns':columns={k:v for k,v in columns.items() if k not in ('cancelled_at','cancelled_on','cancellation_reason','recovery_due_cents','recovered_on','recovery_account_id')}
                 actual={c[1]:c[2].upper() for c in db.execute('PRAGMA table_info("'+table+'")')}
                 if table not in tables or any(actual.get(name)!=kind for name,kind in columns.items()):
                     raise BackupError('La estructura de la base está incompleta o no es compatible: '+table)
@@ -100,6 +144,8 @@ def check_database(path):
 
 def check_documents(root, attachments):
     for relative, removed in attachments:
+        if not isinstance(relative, str):
+            raise BackupError('Un adjunto tiene una ruta no válida.')
         name = safe_path(relative.replace('\\', '/'))
         path = root/'Documentos'/name
         if path.is_symlink() or not path.resolve().is_relative_to((root/'Documentos').resolve()):
@@ -108,18 +154,21 @@ def check_documents(root, attachments):
             raise BackupError('Falta un documento vigente: '+str(name))
 
 
-def create_backup(connection, target, preferences):
+def create_backup(connection, target, preferences, *, password):
+    validate_password(password)
     target = Path(target).absolute()
+    if target.suffix.lower() != '.nimbo':
+        raise BackupError('Guarda el respaldo cifrado con extensión .nimbo.')
     portable_preferences(preferences)
     source = database_path(connection).parent
     if target.resolve().is_relative_to((source/'Documentos').resolve()):
         raise BackupError('Guarda el respaldo fuera de Documentos.')
     if connection.in_transaction:raise BackupError('Termina la operación actual antes de respaldar.')
-    published = False
     try:
         if target.exists():raise BackupError('Ya existe ese archivo. Elige otro nombre.')
         target.parent.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(prefix='.nimbo-backup-', dir=target.parent) as temporary:
+        # Only ciphertext is staged on the backup drive.
+        with TemporaryDirectory(prefix='.nimbo-backup-', dir=source) as temporary:
             stage = Path(temporary)
             with closing(sqlite3.connect(stage/'catalog.sqlite3')) as snapshot:
                 connection.backup(snapshot)
@@ -152,31 +201,58 @@ def create_backup(connection, target, preferences):
                 encoded=json.dumps(manifest,ensure_ascii=False).encode('utf-8')
                 if len(encoded)>MAX_MANIFEST:raise BackupError('El manifiesto supera el tamaño permitido.')
                 output.writestr('manifest.json',encoded)
-            # Re-read bytes and SQLite, not just trust the ZIP writer.
-            unpack_backup(archive,stage/'verified')
-            with archive.open('r+b') as stream:os.fsync(stream.fileno())
-            # Reserve exclusively, then atomically replace only our own placeholder.
-            with target.open('xb'):pass
-            published=True
-            os.replace(archive,target)
+            with TemporaryDirectory(prefix='.nimbo-write-', dir=target.parent) as output_dir:
+                encrypted = Path(output_dir) / 'backup.nimbo'
+                with archive.open('rb') as plain, encrypted.open('xb') as stream:
+                    encrypt(plain, stream, password)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                archive.unlink()
+                if unpack_backup(encrypted, stage/'verified', password=password) != manifest:
+                    raise BackupError('El respaldo creado no coincide con el original.')
+                with target.open('xb'):
+                    pass
+                try:
+                    os.replace(encrypted, target)
+                except OSError:
+                    target.unlink(missing_ok=True)
+                    raise
             return manifest
     except (OSError,StorageError,sqlite3.Error,zipfile.BadZipFile,ValueError) as error:
-        if published:target.unlink(missing_ok=True)
         raise BackupError('No se pudo crear el respaldo: '+str(error)) from error
 
 
-def unpack_backup(archive, destination):
+def unpack_backup(archive, destination, *, password=None):
+    path = Path(archive)
+    try:
+        with path.open('rb') as source:
+            size = os.fstat(source.fileno()).st_size
+            if size > MAX_TOTAL + 128 * 1024**2:
+                raise BackupError('El respaldo supera el límite de tamaño permitido.')
+            if path.suffix.lower() == '.zip' and password is None:
+                if source.read(4) != b'PK\x03\x04':
+                    raise BackupError('El ZIP anterior no es válido.')
+                source.seek(0)
+                return _unpack_zip(source, destination)
+            with authenticated_archive(source, password, size) as verified:
+                return _unpack_zip(verified, destination)
+    except OSError as error:
+        raise BackupError('No se pudo leer el respaldo: ' + str(error)) from error
+
+
+def _unpack_zip(archive, destination):
     destination=Path(destination).absolute()
     created=False
     try:
-        destination.mkdir(parents=True,exist_ok=False);created=True
+        destination.mkdir(mode=0o700,parents=True,exist_ok=False);created=True
         with zipfile.ZipFile(archive) as source:
             entries=source.infolist()
             if len(entries)>MAX_ENTRIES+1:raise BackupError('Demasiados archivos en el respaldo.')
             names=set();total=0
             for entry in entries:
                 safe_path(entry.filename)
-                if entry.is_dir() or entry.flag_bits & 1 or stat.S_ISLNK(entry.external_attr >> 16):
+                if (entry.is_dir() or entry.flag_bits & 1 or stat.S_ISLNK(entry.external_attr >> 16)
+                        or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
                     raise BackupError('El respaldo contiene entradas no admitidas.')
                 folded=entry.filename.casefold()
                 if folded in names:raise BackupError('El respaldo contiene rutas duplicadas.')
@@ -187,6 +263,12 @@ def unpack_backup(archive, destination):
             manifest=json.loads(source.read(info))
             if not isinstance(manifest,dict) or manifest.get('format')!='nimbo-backup' or manifest.get('format_version')!=1:
                 raise BackupError('Este archivo no es un respaldo completo de Nimbo compatible.')
+            # Only display bounded, plain metadata from imported archives.
+            for key in ('app_version', 'created_at'):
+                value = manifest.get(key)
+                if (not isinstance(value, str) or not value or len(value) > 64
+                        or not value.isprintable() or '<' in value or '>' in value):
+                    raise BackupError('Los datos de identificación del respaldo no son válidos.')
             portable_preferences(manifest.get('preferences'))
             files=manifest.get('files')
             if not isinstance(files,dict) or 'catalog.sqlite3' not in files:raise BackupError('Falta la base del respaldo.')
@@ -206,7 +288,7 @@ def unpack_backup(archive, destination):
         if version!=manifest.get('schema_version'):raise BackupError('La versión de la base no coincide con el manifiesto.')
         check_documents(destination,attachments)
         return manifest
-    except (BackupError,OSError,StorageError,sqlite3.Error,zipfile.BadZipFile,ValueError,KeyError,TypeError,RuntimeError) as error:
+    except (BackupError,OSError,StorageError,sqlite3.Error,zipfile.BadZipFile,ValueError,KeyError,TypeError,RuntimeError,zlib.error,EOFError) as error:
         if created:shutil.rmtree(destination,ignore_errors=True)
         if isinstance(error,BackupError):raise
         raise BackupError('No se pudo validar el respaldo: '+str(error)) from error

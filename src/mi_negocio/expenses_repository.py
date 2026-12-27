@@ -3,6 +3,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 import json
 from .expenses import ExpenseFilter, validate_expense
+from .operation_trash import OperationTrash, next_id
 from .storage import operation, StorageError
 
 
@@ -20,7 +21,13 @@ def check_account(connection,key,previous=None):
 
 
 class ExpensesRepository:
-    def __init__(self,connection):self.connection=connection
+    def __init__(self, connection):
+        self.connection = connection
+        self.trash = OperationTrash(connection, 'expense')
+
+    def delete(self, key, *, expected_revision):
+        with operation(self.connection):
+            self.trash._store(self._get(key), expected_revision)
 
     def categories(self,include_disabled=False):
         with operation(self.connection):
@@ -76,6 +83,7 @@ class ExpensesRepository:
                 if previous['cancelled_at'] or previous['revision']!=expected_revision:raise StorageError('El gasto cambió o fue anulado. Cierra y vuelve a abrir el detalle.')
             else:
                 if not request_id:raise StorageError('Falta la identificación del registro.')
+                self.trash.check_request(request_id)
                 existing=self.connection.execute('SELECT id,request_payload FROM expenses WHERE request_id=?',(request_id,)).fetchone()
                 if existing:
                     if existing['request_payload']!=raw:raise StorageError('Esta solicitud ya fue guardada con otros datos.')
@@ -94,7 +102,7 @@ class ExpensesRepository:
                 self.connection.execute('''UPDATE expenses SET concept=?,amount_cents=?,spent_on=?,category_id=?,paid_on=?,account_id=?,due_on=?,note=?,voucher=?,updated_at=?,revision=revision+1 WHERE id=?''',(*values,expense_id))
                 key=expense_id
             else:
-                key=self.connection.execute('''INSERT INTO expenses(concept,amount_cents,spent_on,category_id,paid_on,account_id,due_on,note,voucher,updated_at,created_at,request_id,request_payload) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)''',(*values,timestamp(),request_id,raw)).lastrowid
+                key=self.connection.execute('''INSERT INTO expenses(id,concept,amount_cents,spent_on,category_id,paid_on,account_id,due_on,note,voucher,updated_at,created_at,request_id,request_payload) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',(next_id(self.connection, 'expenses'), *values,timestamp(),request_id,raw)).lastrowid
             self._audit(key)
             return self._get(key)
 
@@ -119,9 +127,19 @@ class ExpensesRepository:
             FROM sales s LEFT JOIN receipts r ON r.sale_id=s.id LEFT JOIN shipping_payments p ON p.sale_id=s.id
             LEFT JOIN accounts a ON a.id=r.account_id LEFT JOIN accounts b ON b.id=p.account_id'''
         for r in self.connection.execute(query):
-            commission=r['real_commission'] if r['received_on'] else r['commission_cents']
+            payments=self.connection.execute('SELECT p.*,a.name account_name FROM sale_payments p JOIN accounts a ON a.id=p.account_id WHERE sale_id=? AND p.cancelled_at IS NULL ORDER BY p.id',(r['id'],)).fetchall()
+            terms=self.connection.execute('SELECT commission_cents FROM sale_payment_terms WHERE sale_id=?',(r['id'],)).fetchone()
+            budget=terms[0] if terms else r['commission_cents']
+            commission=max(0,budget-sum(p['commission_cents'] for p in payments))
+            for p in payments:
+                if p['commission_cents']<=0:continue
+                result.append(dict(id=f"commission:{r['id']}:{p['id']}",origin='sale',source_id=r['id'],method_id=r['method_id'],collection_method_name=p['method_name'],
+                    platform=r['provider'] or r['method_name'],spent_on=r['sold_on'],concept='Comisión · Venta '+(r['invoice_ref'] or str(r['id']))+' · Abono #'+str(p['id']),
+                    category='Comisión de venta',category_key='commission',amount_cents=p['commission_cents'],paid=True,paid_on=p['received_on'],
+                    account_id=p['account_id'],account=p['account_name'],due_on=None,cancelled=bool(r['cancelled_at']),estimated=False,
+                    detail='Automático desde Ventas · '+(r['provider'] or r['method_name'])+' · Cobrado mediante: '+p['method_name'],created_at=p['created_at'],order_id=p['id']))
             for kind,name,value,paid_on,account_id,account in [
-                ('commission','Comisión de venta',commission,r['received_on'],r['receipt_account'],r['receipt_account_name']),
+                ('commission','Comisión de venta',commission,None,r['destination_account_id'],None),
                 ('shipping','Envío de venta',r['shipping_cost_cents'] if r['shipping_enabled'] else 0,r['shipping_paid'],r['shipping_account'],r['shipping_account_name'])]:
                 if value<=0:continue
                 detail='Automático desde Ventas'

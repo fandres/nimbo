@@ -131,7 +131,7 @@ def test_backup_v28_still_validates_full_schema(tmp_path):
     cat=CatalogRepository(tmp_path/'old'/'catalog.sqlite3')
     for table in ('quick_entries','quick_entry_settings','sale_revisions'):cat.connection.execute('DROP TABLE '+table)
     cat.connection.execute('PRAGMA user_version=28');cat.connection.commit()
-    with pytest.raises(BackupError,match='estructura'):create_backup(cat.connection,tmp_path/'bad.zip',{})
+    with pytest.raises(BackupError,match='estructura'):create_backup(cat.connection,tmp_path/'bad.nimbo',{}, password='prueba de respaldo')
     cat.close()
 
 
@@ -140,8 +140,8 @@ def test_pending_and_preference_survive_backup_and_reopen(tmp_path):
     cat=CatalogRepository(tmp_path/'data'/'catalog.sqlite3');repo=QuickEntriesRepository(cat.connection)
     saved=repo.save('expenses',{'concept':'Pendiente','amount':'123,45'})
     repo.set_include_provisional(True)
-    create_backup(cat.connection,tmp_path/'backup.zip',{});cat.close()
-    unpack_backup(tmp_path/'backup.zip',tmp_path/'copy')
+    create_backup(cat.connection,tmp_path/'backup.nimbo',{}, password='prueba de respaldo');cat.close()
+    unpack_backup(tmp_path/'backup.nimbo',tmp_path/'copy', password='prueba de respaldo')
     restored=CatalogRepository(tmp_path/'copy'/'catalog.sqlite3');repo=QuickEntriesRepository(restored.connection)
     assert repo.include_provisional()
     assert repo.get(saved['id'])['payload']==saved['payload']
@@ -187,3 +187,58 @@ def test_real_v28_migration_keeps_business_data(tmp_path):
     assert not QuickEntriesRepository(cat.connection).pending('sales')
     assert not QuickEntriesRepository(cat.connection).include_provisional()
     cat.close()
+
+
+def test_expense_future_payment_keeps_date_and_identifies_field(setup):
+    from datetime import timedelta
+    cat,repo=setup
+    category=cat.connection.execute('SELECT name FROM expense_categories LIMIT 1').fetchone()[0]
+    account=cat.connection.execute('SELECT name FROM accounts LIMIT 1').fetchone()[0]
+    tomorrow=(date.today()+timedelta(days=1)).strftime('%d/%m/%Y')
+    payload=dict(concept='Marketing',category=category,amount='50000',date=date.today().isoformat(),paid='Sí',paid_on=tomorrow,account=account)
+    result=repo.save('expenses',payload)
+    assert result['operation_id'] is None
+    assert result['payload']['paid_on']==tomorrow
+    assert set(result['error_fields'])=={'paid_on'}
+    assert 'es futura' in result['error']
+    assert 'falta agregarla' not in result['error']
+    assert cat.connection.execute('SELECT COUNT(*) FROM expenses').fetchone()[0]==0
+    payload['paid_on']=date.today().isoformat()
+    completed=repo.save('expenses',payload,result['id'],result['revision'])
+    assert completed['operation_id']
+    assert completed['error_fields']=={}
+
+
+def test_expense_missing_data_saved_and_focuses_first_field(qtbot,setup):
+    from mi_negocio.ui.quick_entry_dialog import QuickEntryDialog
+    cat,repo=setup
+    d=QuickEntryDialog(cat.connection,'expenses');qtbot.addWidget(d);d.show()
+    d.table.item(0,1).setText('Marketing')
+    d.persist()
+    assert d.records[0]['operation_id'] is None
+    assert len(repo.pending('expenses'))==1
+    assert {'amount','category'}<=set(d.records[0]['error_fields'])
+    assert d.table.currentColumn()==2
+    assert d.table.item(0,2).background().color().name()=='#fff0f1'
+    assert 'Categoría' in d.table.item(0,2).toolTip()
+    assert 'Categoría' in d.row_details.text()
+    d.dirty=False
+
+
+def test_quick_boolean_editor_has_room_for_text(qtbot,setup,monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    monkeypatch.setattr(QMessageBox,"question",lambda *a:QMessageBox.Yes)
+    from PySide6.QtWidgets import QComboBox
+    from mi_negocio.ui.quick_entry_dialog import QuickEntryDialog
+    from mi_negocio.ui.style import STYLE
+    cat,_=setup
+    d=QuickEntryDialog(cat.connection,'expenses');qtbot.addWidget(d);d.setStyleSheet(STYLE);d.show()
+    item=d.table.item(0,4);item.setText('Sí')
+    d.table.setCurrentItem(item);d.table.editItem(item);qtbot.wait(10)
+    editor=d.table.findChild(QComboBox)
+    assert editor is not None
+    line=editor.lineEdit()
+    assert line.width()>=line.fontMetrics().horizontalAdvance('Sí')+6
+    assert line.height()>=line.fontMetrics().height()
+    assert editor.currentText()=='Sí'
+    d.dirty=False
